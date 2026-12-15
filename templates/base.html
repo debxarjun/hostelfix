@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243d">
+  <title>{% block title %}HostelFix{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body class="{% if current_user %}app-body{% else %}auth-body{% endif %}">
+{% if current_user %}
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>MAINTENANCE PORTAL</small></span></a>
+    <div class="nav-label">WORKSPACE</div>
+    <nav class="side-nav">
+      <a class="nav-link {% if request.endpoint=='dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}"><span class="nav-icon"><i class="fa-solid fa-gauge-high"></i></span>Overview</a>
+      {% if current_user.role == 'student' %}
+      <a class="nav-link {% if request.endpoint=='complaint_new' %}active{% endif %}" href="{{ url_for('complaint_new') }}"><span class="nav-icon"><i class="fa-solid fa-circle-plus"></i></span>New complaint</a>
+      {% endif %}
+      <a class="nav-link {% if request.endpoint=='notifications' %}active{% endif %}" href="{{ url_for('notifications') }}"><span class="nav-icon"><i class="fa-regular fa-bell"></i></span>Notifications{% if unread_notifications %}<span class="nav-count">{{ unread_notifications }}</span>{% endif %}</a>
+      <a class="nav-link {% if request.endpoint=='profile' %}active{% endif %}" href="{{ url_for('profile') }}"><span class="nav-icon"><i class="fa-regular fa-user"></i></span>My profile</a>
+      {% if current_user.role == 'admin' %}
+      <div class="nav-label nav-label-spaced">ADMINISTRATION</div>
+      <a class="nav-link {% if request.endpoint=='admin_users' %}active{% endif %}" href="{{ url_for('admin_users') }}"><span class="nav-icon"><i class="fa-solid fa-users"></i></span>People</a>
+      <a class="nav-link {% if request.endpoint=='admin_settings' %}active{% endif %}" href="{{ url_for('admin_settings') }}"><span class="nav-icon"><i class="fa-solid fa-sliders"></i></span>Escalation rules</a>
+      <a class="nav-link" href="{{ url_for('report_csv') }}"><span class="nav-icon"><i class="fa-solid fa-file-arrow-down"></i></span>Export report</a>
+      {% endif %}
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="help-card"><div class="help-dot"></div><div><strong>Need a hand?</strong><span>Contact your hostel warden</span></div></div>
+      <div class="sidebar-version">HOSTELFIX · STUDENT PROJECT</div>
+    </div>
+  </aside>
+  <main class="main-area">
+    <header class="topbar">
+      <button class="mobile-menu" type="button" onclick="document.body.classList.toggle('menu-open')" aria-label="Open navigation"><i class="fa-solid fa-bars"></i></button>
+      <div class="crumb">Workspace <span>/</span> <strong>{% block breadcrumb %}{{ page_title|default('Overview') }}{% endblock %}</strong></div>
+      <div class="topbar-user">
+        <a class="icon-button notification-button" title="Notifications" href="{{ url_for('notifications') }}"><i class="fa-regular fa-bell"></i>{% if unread_notifications %}<i class="notification-dot"></i>{% endif %}</a>
+        <div class="avatar">{{ current_user.name[:1]|upper }}</div>
+        <div class="user-identity"><strong>{{ current_user.name }}</strong><span>{{ {'student':'Student','admin':'Warden / Admin','technician':'Maintenance staff'}[current_user.role] }}</span></div>
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="logout-button" title="Sign out" aria-label="Sign out"><i class="fa-solid fa-arrow-right-from-bracket"></i></button></form>
+      </div>
+    </header>
+    <section class="page-content">
+      {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category,message in messages %}<div class="flash flash-{{ category }}"><span>{{ message }}</span><button type="button" onclick="this.parentElement.remove()" aria-label="Dismiss">×</button></div>{% endfor %}</div>{% endif %}{% endwith %}
+      {% block content %}{% endblock %}
+    </section>
+    <footer class="app-footer">HostelFix <span>·</span> A smarter way to keep your hostel running.</footer>
+  </main>
+</div>
+{% else %}
+<main class="auth-layout">
+  <section class="auth-panel">
+    <a class="brand auth-brand" href="{{ url_for('login') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>MAINTENANCE PORTAL</small></span></a>
+    <div class="auth-content">
+      {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category,message in messages %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
+      {% block auth_content %}{% endblock %}
+    </div>
+    <div class="auth-footnote">© 2026 HostelFix <span>·</span> Campus maintenance, made simple.</div>
+  </section>
+  <aside class="auth-visual">
+    <div class="visual-grid"></div>
+    <div class="visual-content">
+      <div class="visual-tag"><span></span> YOUR CAMPUS, IN GOOD HANDS</div>
+      <h2>Small fixes.<br><em>Better living.</em></h2>
+      <p>One place to report, track, and resolve the things that make your hostel feel like home.</p>
+      <div class="visual-stats"><div><strong>01</strong><span>Report the issue</span></div><i></i><div><strong>02</strong><span>Track every update</span></div><i></i><div><strong>03</strong><span>Get back to living</span></div></div>
+      <div class="visual-orbit"><div class="orbit-card"><span class="orbit-symbol"><i class="fa-solid fa-check"></i></span><div><strong>Issue resolved</strong><small>Corridor lights · A Block</small></div><b>Just now</b></div><div class="orbit-ring ring-one"></div><div class="orbit-ring ring-two"></div></div>
+    </div>
+    <div class="visual-bottom"><span>BUILT FOR CAMPUS LIFE</span><span>SMARTER BY DESIGN <b>✳</b></span></div>
+  </aside>
+</main>
+{% endif %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

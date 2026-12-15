@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block title %}Sign in · HostelFix{% endblock %}{% block auth_content %}
+<div class="auth-heading"><div class="eyebrow">WELCOME BACK</div><h1>Sign in to your<br>campus workspace.</h1><p>Pick up right where you left off.</p></div>
+<form class="form-stack" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Email address<input type="email" name="email" placeholder="you@campus.edu" autocomplete="username" required value="{{ request.form.get('email','') }}"></label><label>Password<span class="label-side">Secure sign-in</span><input type="password" name="password" placeholder="Enter your password" autocomplete="current-password" required></label><button class="button button-primary button-wide" type="submit">Sign in <span>→</span></button></form>
+<div class="auth-switch">New to HostelFix? <a href="{{ url_for('register') }}">Create a student account <span>↗</span></a></div>
+<div class="demo-note"><span class="demo-icon">✦</span><div><strong>Just exploring?</strong><span>Use the demo accounts in the project README.</span></div></div>
+{% endblock %}
