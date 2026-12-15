@@ -1,6 +1,6 @@
 # HostelFix
 
-HostelFix is a responsive hostel maintenance and complaint management system built with Python Flask, HTML/CSS/JavaScript, and MySQL-compatible relational data. The quick demo uses SQLite so it runs on a lab computer without installing a database server; the included MySQL schema and configuration use the same tables and business rules.
+HostelFix is a responsive hostel maintenance and complaint management system built with Python Flask, HTML/CSS/JavaScript, and MySQL-compatible relational data.
 
 ## Features
 
