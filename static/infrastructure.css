@@ -1,0 +1,199 @@
+.infrastructure-card,
+.recurrence-card {
+  overflow: hidden;
+}
+
+.infrastructure-card .section-head {
+  align-items: center;
+  padding: 20px 24px;
+}
+
+.infrastructure-filters {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.infrastructure-filters label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #718096;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.infrastructure-filters select {
+  min-width: 108px;
+  height: 36px;
+  padding: 0 32px 0 11px;
+  border: 1px solid #e0e6ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #34445a;
+  font: 500 11px "DM Sans", Arial, sans-serif;
+  cursor: pointer;
+}
+
+.infrastructure-filters select:focus-visible {
+  outline: 3px solid rgba(62, 108, 244, .18);
+  border-color: #92a8f5;
+}
+
+.map-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 18px;
+  padding: 15px 24px;
+  border-bottom: 1px solid #edf0f4;
+  background: #fbfcfe;
+}
+
+.map-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #6d7b8d;
+  font-size: 10px;
+}
+
+.map-legend i,
+.room-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: #aeb8c5;
+}
+
+.map-legend .room-green { background: #48a987; }
+.map-legend .room-yellow { background: #d9a33e; }
+.map-legend .room-orange { background: #e6814c; }
+.map-legend .room-red { background: #db6268; }
+
+.room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
+  gap: 11px;
+  padding: 18px 20px 21px;
+}
+
+.room-tile {
+  display: flex;
+  min-width: 0;
+  min-height: 142px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 14px 15px 13px;
+  border: 1px solid #e7ebf1;
+  border-left: 3px solid #aeb8c5;
+  border-radius: 10px;
+  background: #fff;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.room-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 16px rgba(25, 43, 67, .07);
+}
+
+.room-tile-heading {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.room-tile-heading strong {
+  color: #27364a;
+  font: 700 12px Manrope, "DM Sans", sans-serif;
+}
+
+.room-report-count {
+  margin-top: 9px;
+  color: #647287;
+  font-size: 10px;
+}
+
+.room-tile small {
+  overflow: hidden;
+  width: 100%;
+  margin-top: 8px;
+  color: #8a95a4;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-tile > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 13px;
+  color: #496bd2;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.room-tile > a:hover { color: #294ebd; }
+.room-tile > a span { font-size: 12px; }
+
+.room-clear { border-left-color: #48a987; }
+.room-clear .room-status-dot { background: #48a987; }
+.room-low { border-left-color: #d9a33e; }
+.room-low .room-status-dot { background: #d9a33e; }
+.room-medium { border-left-color: #d9a33e; }
+.room-medium .room-status-dot { background: #d9a33e; }
+.room-high { border-left-color: #e6814c; }
+.room-high .room-status-dot { background: #e6814c; }
+.room-critical { border-left-color: #db6268; }
+.room-critical .room-status-dot { background: #db6268; }
+
+.recurrence-card { margin-top: 16px; }
+
+.recurrence-card .section-head {
+  padding: 19px 24px;
+}
+
+.recurrence-card .table-wrap table { min-width: 600px; }
+
+@media (max-width: 760px) {
+  .infrastructure-card .section-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .infrastructure-filters {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .map-legend { gap: 9px 14px; }
+  .room-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); }
+}
+
+@media (max-width: 450px) {
+  .infrastructure-card .section-head,
+  .recurrence-card .section-head { padding-inline: 16px; }
+
+  .infrastructure-filters { align-items: stretch; }
+
+  .infrastructure-filters label {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .infrastructure-filters select { flex: 1; }
+  .map-legend { padding-inline: 16px; }
+  .room-grid { grid-template-columns: 1fr; padding: 14px; }
+  .room-tile { min-height: 128px; }
+  .recurrence-card .table-wrap table { min-width: 560px; }
+}
+

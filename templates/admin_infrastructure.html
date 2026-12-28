@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}Infrastructure map · HostelFix AI{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='infrastructure.css') }}">{% endblock %}
 {% block breadcrumb %}<a href="{{ url_for('dashboard') }}">Overview</a> <span>/</span> Infrastructure map{% endblock %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">HOSTEL INFRASTRUCTURE</div><h1>Infrastructure map</h1><p>Room-level status is derived from reported room numbers and complaint history. Floor numbers are inferred from the first digit of a room number.</p></div></div>
@@ -10,8 +11,9 @@
   </div>
   <div class="map-legend"><span><i class="room-green"></i>No open report</span><span><i class="room-yellow"></i>Low / medium</span><span><i class="room-orange"></i>High</span><span><i class="room-red"></i>Critical</span></div>
   {% if rooms %}<div class="room-grid">{% for room in rooms %}<article class="room-tile room-{{ room.urgency|lower }} {% if room.open|length==0 %}room-clear{% endif %}">
-    <strong>Room {{ room.room }}</strong><span>{{ room.open|length }} open report{{ '' if room.open|length==1 else 's' }}</span>
-    {% if room.recent %}<small>{{ room.recent.category }} · {{ room.recent.status }}</small><a href="{{ url_for('complaint_detail',complaint_id=room.recent.id) }}">View latest report →</a>{% else %}<small>No complaint history</small>{% endif %}
+    <div class="room-tile-heading"><strong>Room {{ room.room }}</strong><span class="room-status-dot" aria-hidden="true"></span></div>
+    <span class="room-report-count">{{ room.open|length }} open report{{ '' if room.open|length==1 else 's' }}</span>
+    {% if room.recent %}<small>{{ room.recent.category }} · {{ room.recent.status }}</small><a href="{{ url_for('complaint_detail',complaint_id=room.recent.id) }}">View latest report <span aria-hidden="true">→</span></a>{% else %}<small>No complaint history</small>{% endif %}
   </article>{% endfor %}</div>{% else %}<div class="empty-state"><span>⌂</span><h3>No room records match this view</h3><p>Add room numbers to student profiles or complaints to populate the map.</p></div>{% endif %}
 </section>
 <section class="section-card recurrence-card"><div class="section-head"><div><h2>Recurring reports · last 30 days</h2><p>These are counts from complaint history, not machine-learning predictions.</p></div></div>
