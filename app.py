@@ -10,7 +10,8 @@ import secrets
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from functools import wraps
 from pathlib import Path
 
@@ -32,6 +33,20 @@ STATUSES = ("Submitted", "Assigned", "In Progress", "Resolved", "Cancelled")
 SEVERITIES = ("Minor", "Moderate", "Severe")
 PRIORITIES = ("Low", "Medium", "High")
 ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+
+
+def format_local_datetime(value, display_timezone):
+    """Display naive UTC database timestamps in the hostel's local timezone."""
+    if value is None or value == "":
+        return ""
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return str(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    local = parsed.astimezone(display_timezone)
+    return f"{local.strftime('%d %b %Y').lstrip('0')}, {local.strftime('%H:%M')} {local.tzname()}"
 
 
 def create_app(test_config=None):
@@ -60,9 +75,12 @@ def create_app(test_config=None):
         BOOTSTRAP_ADMIN_NAME=os.environ.get("BOOTSTRAP_ADMIN_NAME", "Hostel Warden").strip(),
         UPLOAD_FOLDER=os.environ.get("UPLOAD_FOLDER") or str(instance / "uploads"),
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,
+        DISPLAY_TIMEZONE=os.environ.get("HOSTELFIX_TIMEZONE", "Asia/Kolkata").strip() or "Asia/Kolkata",
     )
     if test_config:
         app.config.update(test_config)
+    display_timezone = ZoneInfo(app.config["DISPLAY_TIMEZONE"])
+    app.add_template_filter(lambda value: format_local_datetime(value, display_timezone), "local_datetime")
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
     database.initialize(app.config)
 
