@@ -164,6 +164,53 @@
 
 .recurrence-card .table-wrap table { min-width: 600px; }
 
+.map-filter-note {
+  margin: 0;
+  padding: 10px 24px 0;
+  color: #7c8999;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.room-history {
+  width: 100%;
+  margin-top: 12px;
+  padding-top: 9px;
+  border-top: 1px solid #edf0f4;
+}
+
+.room-history summary {
+  color: #64758c;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.room-history ul {
+  display: grid;
+  gap: 7px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: #f8f9fb;
+}
+
+.room-history li strong,
+.room-history li small { display: block; }
+.room-history li strong { color: #526177; font-size: 8px; }
+.room-history li small { margin-top: 4px; color: #98a2af; font-size: 7px; }
+.room-history li a { color: #4e6fd2; font-size: 12px; }
+
 @media (max-width: 760px) {
   .infrastructure-card .section-head {
     align-items: flex-start;
@@ -192,8 +239,8 @@
 
   .infrastructure-filters select { flex: 1; }
   .map-legend { padding-inline: 16px; }
+  .map-filter-note { padding-inline: 16px; }
   .room-grid { grid-template-columns: 1fr; padding: 14px; }
   .room-tile { min-height: 128px; }
   .recurrence-card .table-wrap table { min-width: 560px; }
 }
-

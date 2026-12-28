@@ -6,6 +6,7 @@ Human administrator approval remains mandatory.
 from __future__ import annotations
 
 from pathlib import Path
+import uuid
 
 from PIL import Image, ImageOps
 
@@ -15,11 +16,13 @@ def _read_rgb(path):
         return ImageOps.exif_transpose(source).convert("RGB")
 
 
-def compare_repair(before_path, after_path, category):
+def compare_repair(before_path, after_path, category, roi_box=None):
     requires_physical = category in {"Plumbing", "Electricity"}
     report = {"outcome": "PHYSICAL INSPECTION REQUIRED" if requires_physical else "VERIFICATION INCONCLUSIVE", "aligned": False,
               "before_size": None, "after_size": None, "matched_features": 0,
               "alignment_inliers": 0, "ssim": None, "changed_pixel_ratio": None,
+              "edge_iou": None, "analysis_region": "whole aligned image", "roi_box_xyxy": None,
+              "aligned_after_path": None, "difference_path": None,
               "before_quality": None, "after_quality": None,
               "physical_check_required": requires_physical,
               "reason": "A human administrator must review the evidence."}
@@ -60,11 +63,29 @@ def compare_repair(before_path, after_path, category):
             report["reason"] = "Perspective alignment was not stable enough to compare the affected area; warden review is required."
             return report
         aligned = cv2.warpPerspective(after, transform, (before.shape[1], before.shape[0]))
+        aligned_rgb = cv2.warpPerspective(np.asarray(after_pil), transform,
+                                           (before.shape[1], before.shape[0]))
         valid = cv2.warpPerspective(np.ones_like(after, dtype=np.uint8), transform,
                                     (before.shape[1], before.shape[0])) > 0
         if int(valid.sum()) < int(before.size * 0.2):
             report["reason"] = "The aligned photographs share too little visible area; warden review is required."
             return report
+        analysis_mask = valid.copy()
+        if isinstance(roi_box, (list, tuple)) and len(roi_box) == 4:
+            try:
+                x1, y1, x2, y2 = [int(round(float(value))) for value in roi_box]
+                x1, x2 = max(0, min(before.shape[1], x1)), max(0, min(before.shape[1], x2))
+                y1, y2 = max(0, min(before.shape[0], y1)), max(0, min(before.shape[0], y2))
+                roi_mask = np.zeros_like(valid, dtype=bool)
+                if x2 > x1 and y2 > y1:
+                    roi_mask[y1:y2, x1:x2] = True
+                    roi_mask &= valid
+                    if int(roi_mask.sum()) >= max(64, int(before.size * 0.005)):
+                        analysis_mask = roi_mask
+                        report["analysis_region"] = "model-proposed defect bounding box"
+                        report["roi_box_xyxy"] = [x1, y1, x2, y2]
+            except (TypeError, ValueError, OverflowError):
+                pass
         # SSIM is calculated explicitly. The thresholded difference ratio uses an
         # absolute grayscale delta of 30/255 and is only a descriptive image metric.
         # Quality figures are Laplacian variance and mean grayscale; no universal
@@ -76,9 +97,30 @@ def compare_repair(before_path, after_path, category):
         sigma_y = cv2.GaussianBlur(y*y, (11, 11), 1.5) - mu_y*mu_y
         sigma_xy = cv2.GaussianBlur(x*y, (11, 11), 1.5) - mu_x*mu_y
         ssim_map = ((2*mu_x*mu_y + 6.5025) * (2*sigma_xy + 58.5225)) / ((mu_x*mu_x + mu_y*mu_y + 6.5025) * (sigma_x + sigma_y + 58.5225))
-        report["ssim"] = round(float(np.mean(ssim_map[valid])), 4)
-        report["changed_pixel_ratio"] = round(float(np.mean(np.abs(x[valid]-y[valid]) >= 30)), 4)
+        report["ssim"] = round(float(np.mean(ssim_map[analysis_mask])), 4)
+        changed = cv2.absdiff(before, aligned)
+        report["changed_pixel_ratio"] = round(float(np.mean(changed[analysis_mask] >= 30)), 4)
+        before_edges = cv2.Canny(before, 50, 150) > 0
+        after_edges = cv2.Canny(aligned, 50, 150) > 0
+        edge_union = np.count_nonzero((before_edges | after_edges) & analysis_mask)
+        if edge_union:
+            edge_intersection = np.count_nonzero(before_edges & after_edges & analysis_mask)
+            report["edge_iou"] = round(float(edge_intersection / edge_union), 4)
         report["aligned"] = True
+        changed[~analysis_mask] = 0
+        heatmap = cv2.cvtColor(cv2.applyColorMap(changed, cv2.COLORMAP_INFERNO), cv2.COLOR_BGR2RGB)
+        heatmap[~analysis_mask] = 0
+        overlay = cv2.addWeighted(aligned_rgb, 0.55, heatmap, 0.45, 0)
+        if report["roi_box_xyxy"]:
+            x1, y1, x2, y2 = report["roi_box_xyxy"]
+            cv2.rectangle(overlay, (x1, y1), (max(x1, x2 - 1), max(y1, y2 - 1)), (255, 220, 40), 2)
+        aligned_name = f"repair-aligned-{uuid.uuid4().hex}.jpg"
+        difference_name = f"repair-diff-{uuid.uuid4().hex}.jpg"
+        output_dir = Path(after_path).parent
+        Image.fromarray(aligned_rgb).save(output_dir / aligned_name, format="JPEG", quality=90)
+        Image.fromarray(overlay).save(output_dir / difference_name, format="JPEG", quality=90)
+        report["aligned_after_path"] = f"uploads/{aligned_name}"
+        report["difference_path"] = f"uploads/{difference_name}"
         if report["physical_check_required"]:
             report["outcome"] = "PHYSICAL INSPECTION REQUIRED"
             report["reason"] = ("Photographs align and image-change metrics were recorded, but they cannot establish that a water leak stopped or an electrical fitting is safe. "
@@ -90,4 +132,3 @@ def compare_repair(before_path, after_path, category):
     except Exception as error:
         report["reason"] = f"Image comparison was unavailable ({type(error).__name__}); a manual review is required."
         return report
-

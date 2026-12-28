@@ -174,7 +174,11 @@ def create_app(test_config=None):
             counts = {"active": len(complaints), "completed": completed}
             return render_template("dashboard.html", complaints=complaints, counts=counts, page_title="My work")
 
-        filters = {key: request.args.get(key, "").strip() for key in ("status", "category", "priority", "search", "from", "to")}
+        blocks = [row["block_name"] for row in get_db().execute(
+            "SELECT DISTINCT block_name FROM complaints WHERE trim(block_name)<>'' ORDER BY block_name").fetchall()]
+        filters = {key: request.args.get(key, "").strip() for key in ("status", "category", "priority", "search", "from", "to", "block")}
+        if filters["block"] not in blocks:
+            filters["block"] = ""
         where, params = [], []
         for key, column in (("status", "c.status"), ("category", "c.category"), ("priority", "c.priority")):
             if filters[key] and filters[key] in (STATUSES if key == "status" else CATEGORIES if key == "category" else PRIORITIES):
@@ -186,6 +190,8 @@ def create_app(test_config=None):
             where.append("date(c.created_at)>=date(?)"); params.append(filters["from"])
         if filters["to"]:
             where.append("date(c.created_at)<=date(?)"); params.append(filters["to"])
+        if filters["block"]:
+            where.append("c.block_name=?"); params.append(filters["block"])
         query = """SELECT c.*,u.name AS student_name,staff.name AS technician_name FROM complaints c
             JOIN users u ON u.id=c.student_id LEFT JOIN complaint_assignments a ON a.id=(
               SELECT a2.id FROM complaint_assignments a2 WHERE a2.complaint_id=c.id AND a2.ended_at IS NULL ORDER BY a2.assigned_at DESC LIMIT 1)
@@ -206,10 +212,69 @@ def create_app(test_config=None):
         pending_reviews = get_db().execute("""SELECT COUNT(*) AS n FROM repair_submissions r LEFT JOIN repair_decisions d
             ON d.id=(SELECT MAX(d2.id) FROM repair_decisions d2 WHERE d2.submission_id=r.id)
             WHERE d.id IS NULL""").fetchone()["n"]
+        db = get_db()
+        total_complaints = db.execute("SELECT COUNT(*) AS n FROM complaints").fetchone()["n"]
+        high_open = db.execute("SELECT COUNT(*) AS n FROM complaints WHERE priority='High' AND status NOT IN ('Resolved','Cancelled')").fetchone()["n"]
+        pending_maintenance = db.execute("SELECT COUNT(*) AS n FROM complaints WHERE status IN ('Submitted','Assigned','In Progress')").fetchone()["n"]
+        block_distribution = db.execute("""SELECT c.block_name,COUNT(*) AS total,
+            SUM(CASE WHEN c.status NOT IN ('Resolved','Cancelled') THEN 1 ELSE 0 END) AS open,
+            SUM(CASE WHEN a.urgency_level='CRITICAL' AND c.status NOT IN ('Resolved','Cancelled') THEN 1 ELSE 0 END) AS critical
+            FROM complaints c LEFT JOIN maintenance_assessments a ON a.id=(
+              SELECT MAX(a2.id) FROM maintenance_assessments a2 WHERE a2.complaint_id=c.id)
+            GROUP BY c.block_name ORDER BY total DESC,c.block_name""").fetchall()
+        max_block_count = max((int(row["total"] or 0) for row in block_distribution), default=0)
+        technician_workload = db.execute("""SELECT u.id,u.name,m.skill_area,
+            COUNT(DISTINCT CASE WHEN c.status NOT IN ('Resolved','Cancelled') AND a.ended_at IS NULL THEN c.id END) AS active,
+            COUNT(DISTINCT CASE WHEN c.status='Resolved' THEN c.id END) AS completed
+            FROM users u LEFT JOIN maintenance_staff m ON m.user_id=u.id
+            LEFT JOIN complaint_assignments a ON a.staff_id=u.id
+            LEFT JOIN complaints c ON c.id=a.complaint_id
+            WHERE u.role='technician' AND u.is_active=1
+            GROUP BY u.id,u.name,m.skill_area ORDER BY completed DESC,active DESC,u.name""").fetchall()
+        resolution_rows = db.execute("""SELECT c.created_at,MIN(h.created_at) AS resolved_at
+            FROM complaints c JOIN complaint_history h ON h.complaint_id=c.id AND h.new_status='Resolved'
+            GROUP BY c.id,c.created_at""").fetchall()
+        resolution_hours = []
+        for row in resolution_rows:
+            try:
+                started = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+                ended = datetime.fromisoformat(str(row["resolved_at"]).replace("Z", "+00:00"))
+                elapsed = (ended - started).total_seconds() / 3600
+                if elapsed >= 0:
+                    resolution_hours.append(elapsed)
+            except (TypeError, ValueError):
+                continue
+        from datetime import timedelta
+        since = (datetime.now() - timedelta(days=30)).isoformat(sep=" ", timespec="seconds")
+        recurring_locations = db.execute("""SELECT COUNT(*) AS n FROM (
+            SELECT 1 FROM complaints WHERE created_at>=?
+            GROUP BY block_name,location_type,lower(location_detail),category HAVING COUNT(*)>=2
+            ) recurring_locations""", (since,)).fetchone()["n"]
+        ai_stats = db.execute("""SELECT COUNT(*) AS total,
+            SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS model_ready
+            FROM ai_inspections""").fetchone()
+        verification_rows = db.execute("""SELECT v.outcome,COUNT(*) AS n FROM repair_verifications v
+            JOIN (SELECT submission_id,MAX(id) AS latest_id FROM repair_verifications GROUP BY submission_id) latest
+              ON latest.latest_id=v.id GROUP BY v.outcome""").fetchall()
+        verification_counts = {row["outcome"]: int(row["n"] or 0) for row in verification_rows}
+        ai_total = int(ai_stats["total"] or 0)
+        ai_ready = int(ai_stats["model_ready"] or 0)
+        metrics = {
+            "total": int(total_complaints or 0), "high_open": int(high_open or 0),
+            "pending_maintenance": int(pending_maintenance or 0),
+            "average_resolution_hours": round(sum(resolution_hours) / len(resolution_hours), 1) if resolution_hours else None,
+            "resolved_sample_size": len(resolution_hours), "recurring_locations": int(recurring_locations or 0),
+            "ai_total": ai_total, "ai_ready": ai_ready, "ai_unavailable": ai_total - ai_ready,
+            "verification_counts": verification_counts,
+            "verification_total": sum(verification_counts.values()),
+        }
         return render_template("dashboard.html", complaints=complaints, counts=counts, overdue=overdue,
                                active_students=active_students, duplicate_ids=duplicate_ids, filters=filters,
                                category_counts=category_counts, max_category=max_category,
                                critical_count=critical_count, pending_reviews=pending_reviews,
+                               blocks=blocks, block_distribution=block_distribution,
+                               max_block_count=max_block_count, technician_workload=technician_workload,
+                               metrics=metrics,
                                page_title="Warden overview")
 
     @app.route("/complaints/new", methods=["GET", "POST"])
@@ -467,8 +532,19 @@ def create_app(test_config=None):
         submission_id = result.lastrowid
         original = get_db().execute("SELECT image_path FROM complaints WHERE id=?", (complaint_id,)).fetchone()
         if original["image_path"]:
+            roi_box = None
+            inspection = get_db().execute("SELECT report_json FROM ai_inspections WHERE complaint_id=? ORDER BY id DESC LIMIT 1", (complaint_id,)).fetchone()
+            expected_group = complaint["category"] if complaint["category"] in {"Plumbing", "Electricity", "Other"} else None
+            if inspection and expected_group:
+                try:
+                    detections = json.loads(inspection["report_json"]).get("detections", [])
+                    relevant = [item for item in detections if item.get("class_group") == expected_group and item.get("box_xyxy")]
+                    if relevant:
+                        roi_box = max(relevant, key=lambda item: float(item.get("confidence", 0)))["box_xyxy"]
+                except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                    roi_box = None
             compare = compare_repair(Path(current_app_upload_folder()) / original["image_path"].replace("uploads/", ""),
-                                     Path(current_app_upload_folder()) / saved, complaint["category"])
+                                     Path(current_app_upload_folder()) / saved, complaint["category"], roi_box=roi_box)
         else:
             compare = {"outcome": "VERIFICATION INCONCLUSIVE", "aligned": False,
                        "physical_check_required": complaint["category"] in {"Plumbing", "Electricity"},
@@ -647,23 +723,52 @@ def create_app(test_config=None):
         room_names = sorted({str(row["room_number"]).strip() for row in room_records if str(row["room_number"]).strip()})
         selected_floor = request.args.get("floor", "").strip()
         floors = sorted({name[0] for name in room_names if len(name) >= 3 and name[0].isdigit()})
-        if selected_floor not in floors:
-            selected_floor = floors[0] if floors else ""
-        all_complaints = db.execute("""SELECT c.*,a.urgency_level FROM complaints c
-            LEFT JOIN maintenance_assessments a ON a.complaint_id=c.id WHERE c.block_name=? AND c.room_number IS NOT NULL
+        if selected_floor and selected_floor not in floors:
+            selected_floor = ""
+        selected_category = request.args.get("category", "").strip()
+        if selected_category not in CATEGORIES:
+            selected_category = ""
+        selected_urgency = request.args.get("urgency", "").strip().upper()
+        urgencies = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+        if selected_urgency not in urgencies:
+            selected_urgency = ""
+        all_complaints = db.execute("""SELECT c.*,a.urgency_level,
+            (SELECT u.name FROM complaint_assignments ca JOIN users u ON u.id=ca.staff_id
+             WHERE ca.complaint_id=c.id ORDER BY ca.assigned_at DESC LIMIT 1) AS technician_name
+            FROM complaints c LEFT JOIN maintenance_assessments a ON a.id=(
+              SELECT MAX(a2.id) FROM maintenance_assessments a2 WHERE a2.complaint_id=c.id)
+            WHERE c.block_name=? AND c.room_number IS NOT NULL
             ORDER BY c.created_at DESC""", (selected_block,)).fetchall() if selected_block else []
-        room_status = {room: {"room": room, "open": [], "recent": None, "urgency": "LOW"} for room in room_names}
+        room_status = {room: {"room": room, "open": [], "history": [], "recent": None, "urgency": "LOW"} for room in room_names}
         for item in all_complaints:
             room = str(item["room_number"]).strip()
             if room not in room_status: continue
+            room_status[room]["history"].append(item)
             if not room_status[room]["recent"]: room_status[room]["recent"] = item
             if item["status"] not in ("Resolved", "Cancelled"):
                 room_status[room]["open"].append(item)
                 urgency = item["urgency_level"] or item["priority"].upper()
                 ranks = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
                 if ranks.get(urgency, 0) > ranks.get(room_status[room]["urgency"], 0): room_status[room]["urgency"] = urgency
-        rooms = [value for name, value in room_status.items()
-                 if not selected_floor or (len(name) >= 3 and name[0] == selected_floor)]
+        ranks = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+        filter_active = bool(selected_category or selected_urgency)
+        rooms = []
+        for name, value in room_status.items():
+            if selected_floor and (len(name) < 3 or name[0] != selected_floor):
+                continue
+            matching_open = [item for item in value["open"]
+                             if (not selected_category or item["category"] == selected_category)
+                             and (not selected_urgency or (item["urgency_level"] or item["priority"].upper()) == selected_urgency)]
+            visible_open = matching_open if filter_active else value["open"]
+            if filter_active and not visible_open:
+                continue
+            value["visible_open"] = visible_open
+            value["visible_urgency"] = max(
+                (item["urgency_level"] or item["priority"].upper() for item in visible_open),
+                key=lambda urgency: ranks.get(urgency, 0), default="LOW")
+            value["visible_recent"] = visible_open[0] if filter_active and visible_open else value["recent"]
+            value["history"] = value["history"][:6]
+            rooms.append(value)
         # Recurrence uses a rolling 30-day window and shows observed report counts only.
         from datetime import timedelta
         since = (datetime.now() - timedelta(days=30)).isoformat(sep=" ", timespec="seconds")
@@ -672,7 +777,10 @@ def create_app(test_config=None):
             GROUP BY block_name,location_detail,category HAVING COUNT(*)>=2
             ORDER BY reports DESC,block_name,location_detail""", (since,)).fetchall()
         return render_template("admin_infrastructure.html", blocks=blocks, selected_block=selected_block,
-                               floors=floors, selected_floor=selected_floor, rooms=rooms, recurring=recurring)
+                               floors=floors, selected_floor=selected_floor, rooms=rooms, recurring=recurring,
+                               categories=CATEGORIES, urgencies=urgencies,
+                               selected_category=selected_category, selected_urgency=selected_urgency,
+                               filter_active=filter_active)
 
     @app.route("/uploads/<path:filename>")
     @login_required
@@ -685,6 +793,10 @@ def create_app(test_config=None):
         if not complaint:
             complaint = get_db().execute("""SELECT c.* FROM repair_submissions r JOIN complaints c ON c.id=r.complaint_id
                 WHERE r.image_path=? LIMIT 1""", (stored_path,)).fetchone()
+        if not complaint:
+            complaint = get_db().execute("""SELECT c.* FROM repair_verifications v
+                JOIN repair_submissions r ON r.id=v.submission_id JOIN complaints c ON c.id=r.complaint_id
+                WHERE v.report_json LIKE ? LIMIT 1""", (f"%{stored_path}%",)).fetchone()
         if not complaint or not can_view(complaint): abort(404)
         directory = Path(app.config["UPLOAD_FOLDER"])
         if not (directory / filename).is_file():
@@ -772,4 +884,3 @@ def escalation_worker(flask_app, interval_seconds=60):
 if __name__ == "__main__":
     threading.Thread(target=escalation_worker, args=(app,), daemon=True, name="hostelfix-escalation").start()
     app.run(debug=os.environ.get("FLASK_DEBUG","0")=="1", port=int(os.environ.get("PORT",5000)), use_reloader=False)
-

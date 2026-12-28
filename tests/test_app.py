@@ -197,6 +197,25 @@ def test_role_access_filter_and_csv_report(client):
     assert client.get("/admin/users").status_code == 200
 
 
+def test_warden_dashboard_shows_live_command_center_metrics(client, app):
+    login(client, "warden@hostelfix.demo")
+    response = client.get("/dashboard")
+    assert response.status_code == 200
+    assert b"Infrastructure command centre" in response.data
+    assert b"Block-wise workload" in response.data
+    assert b"Technician workload" in response.data
+    assert b"LIVE DATABASE" in response.data
+    db = get_db(app)
+    try:
+        total = db.execute("SELECT COUNT(*) AS n FROM complaints").fetchone()["n"]
+        assert f"<strong>{total}</strong>".encode() in response.data
+    finally:
+        db.close()
+    filtered = client.get("/dashboard?block=A%20Block")
+    assert filtered.status_code == 200
+    assert b"Weak Wi-Fi in room" in filtered.data
+
+
 def test_csrf_required_for_mutations(client):
     client.get("/login")
     response = client.post("/login", data={"email": "warden@hostelfix.demo", "password": "HostelFix@123"})
@@ -296,6 +315,26 @@ def test_repair_comparison_reports_inconclusive_without_stable_features(tmp_path
     assert report["before_quality"]["mean_gray_0_255"] == 120
 
 
+def test_aligned_repair_comparison_saves_review_images(tmp_path):
+    import cv2
+    import numpy as np
+
+    rng = np.random.default_rng(4)
+    pixels = rng.integers(0, 256, size=(320, 320, 3), dtype=np.uint8)
+    after_pixels = pixels.copy()
+    cv2.rectangle(after_pixels, (100, 100), (150, 150), (255, 255, 255), thickness=-1)
+    before, after = tmp_path / "before.png", tmp_path / "after.png"
+    Image.fromarray(pixels).save(before)
+    Image.fromarray(after_pixels).save(after)
+    report = compare_repair(before, after, "Furniture", roi_box=[70, 70, 180, 180])
+    assert report["aligned"] is True
+    assert report["analysis_region"] == "model-proposed defect bounding box"
+    assert report["edge_iou"] is not None
+    assert report["aligned_after_path"] and report["difference_path"]
+    assert (tmp_path / Path(report["aligned_after_path"]).name).is_file()
+    assert (tmp_path / Path(report["difference_path"]).name).is_file()
+
+
 def test_plumbing_repair_comparison_always_requires_physical_inspection(tmp_path):
     before = tmp_path / "before.png"
     after = tmp_path / "after.png"
@@ -321,7 +360,12 @@ def test_infrastructure_map_uses_live_complaint_data(client):
     response = client.get("/admin/infrastructure")
     assert response.status_code == 200
     assert b"Infrastructure map" in response.data
-    assert b"Floor numbers are inferred" in response.data
+    assert b"Room order is schematic" in response.data
+    assert b"Room history" in response.data
+    assert client.get("/static/infrastructure.css").status_code == 200
+    filtered = client.get("/admin/infrastructure?block=A%20Block&category=Wi-Fi%20%2F%20Internet")
+    assert filtered.status_code == 200
+    assert b"Room 204" in filtered.data
 
 
 def test_student_can_preview_image_and_get_explicit_unavailable_result(client):
@@ -393,4 +437,3 @@ def test_plumbing_repair_needs_recorded_physical_check_before_approval(client, a
         "comment": "Physically checked the fixture and confirmed there is no active leak.",
     }, follow_redirects=True)
     assert b"Repair approved and complaint closed" in approved.data
-

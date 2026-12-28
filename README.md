@@ -8,11 +8,13 @@ HostelFix is a responsive hostel maintenance and complaint management system bui
 - Student registration, secure password hashing, sign-in, profile editing, complaint history, cancellation before assignment, validated image attachment, and feedback after warden approval.
 - Student-side computer-vision preview using an operator-configured ONNX detector. Missing weights/configuration produce an explicit unavailable state.
 - Warden complaint search and filters, student/staff account management, technician assignment/reassignment, priority override, CSV report, dashboard analytics, repair review queue, and configurable response deadlines.
+- Warden infrastructure command centre with database-backed complaint, SLA, recurring-location, block workload, technician workload, computer-vision, and repair-review counts. Average resolution time uses recorded resolved events.
 - Technician assignment queue, accept/start work, after-repair photo and work-note submissions. Technicians cannot close tickets.
 - Explainable, versioned priority assessment using reported severity, electrical risk, repeat reports, and distinct reporters in a rolling 30-day window. Existing three-level SLA priorities remain supported.
-- Before/after image alignment and descriptive SSIM, image-difference, brightness, and sharpness measurements. Unreliable comparisons remain inconclusive; plumbing and electrical repairs require physical-inspection acknowledgement.
+- Before/after image alignment, an interactive reveal slider, a pixel-difference heatmap, optional model-proposed region-of-interest analysis, and descriptive SSIM, edge-overlap, image-difference, brightness, and sharpness measurements. Unreliable comparisons remain inconclusive; plumbing and electrical repairs require physical-inspection acknowledgement.
 - Warden approve, rework, or physical-inspection decisions with an audit trail. Only a warden can close a complaint after repair evidence.
 - Room-level status view based on recorded room numbers and 30-day recurring-location counts. Floor numbers are inferred from the first room-number digit; no actual hostel floor plan is bundled.
+- Reproducible optional YOLOv8 training and held-out test evaluation pipeline; it exports the ONNX sidecar expected by the web app. No trained weights or claimed test metrics are bundled.
 - Notifications for new submissions, assignment, status changes, and escalations.
 - CSRF checks on form posts, role-based access checks, server-side image decoding, and authenticated complaint, inspection, and repair-image access.
 
@@ -161,4 +163,3 @@ requirements.txt        Python dependencies
 ## Software engineering documentation
 
 See [docs/PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md) for the architecture, SRS, normalized ER model, WBS variants, DFD/state/use-case/class/sequence/component/deployment diagrams, storyboard, Agile plan, feasibility, risks, requirements traceability matrix, detailed test cases, and presentation outline.
-

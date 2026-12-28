@@ -7,4 +7,5 @@ instance/uploads/*
 static/uploads/*
 !static/uploads/.gitkeep
 *.onnx
-
+*.pt
+models/trained/

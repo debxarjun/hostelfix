@@ -1,0 +1,123 @@
+.repair-compare-control {
+  display: grid;
+  gap: 9px;
+  margin: 4px 0 10px;
+}
+
+.repair-compare-control label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: #637287;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.repair-compare-control label span {
+  color: #99a4b1;
+  font-weight: 500;
+}
+
+.repair-compare-control input {
+  width: 100%;
+  accent-color: #5475e8;
+  cursor: ew-resize;
+}
+
+.repair-compare-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  border: 1px solid #e6ebf1;
+  border-radius: 10px;
+  background: #f3f5f8;
+}
+
+.repair-compare-before,
+.repair-compare-after img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.repair-compare-after {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
+}
+
+.repair-compare-handle {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: var(--reveal);
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(35, 53, 76, .22), 0 0 12px rgba(20, 35, 56, .25);
+  pointer-events: none;
+}
+
+.repair-compare-handle::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #5575e4;
+  color: #fff;
+  content: "↔";
+  font-size: 12px;
+  transform: translate(-50%, -50%);
+}
+
+.repair-compare-label {
+  position: absolute;
+  z-index: 3;
+  top: 9px;
+  padding: 5px 7px;
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 5px;
+  background: rgba(20, 38, 60, .74);
+  color: #fff;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: .6px;
+}
+
+.compare-label-before { left: 9px; }
+.compare-label-after { right: 9px; }
+
+.repair-difference {
+  margin: 12px 0 0;
+}
+
+.repair-difference img {
+  display: block;
+  width: 100%;
+  max-height: 380px;
+  object-fit: contain;
+  border: 1px solid #e6ebf1;
+  border-radius: 9px;
+  background: #f3f5f8;
+}
+
+.repair-difference figcaption {
+  margin-top: 6px;
+  color: #929dac;
+  font-size: 8px;
+  line-height: 1.5;
+}
+
+@media (max-width: 450px) {
+  .repair-compare-stage { aspect-ratio: 4 / 3; }
+  .repair-compare-label { font-size: 6px; }
+}

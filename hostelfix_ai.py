@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
@@ -20,6 +21,34 @@ CLASS_GROUPS = {
     "damaged electrical fitting": "Electricity", "electrical damage": "Electricity",
     "electrical fitting": "Electricity", "broken switch": "Electricity",
 }
+
+REVIEW_GUIDANCE = {
+    "Electricity": {
+        "suggested_severity": "Immediate warden review",
+        "recommended_action": "Keep people clear of the fitting and have a qualified electrician inspect it.",
+    },
+    "Plumbing": {
+        "suggested_severity": "Confirm active leak and spread",
+        "recommended_action": "Check whether water is still flowing and inspect nearby surfaces for spread.",
+    },
+    "Other": {
+        "suggested_severity": "Manual maintenance assessment",
+        "recommended_action": "Inspect the visible area and confirm the defect and scope before assigning work.",
+    },
+}
+
+
+@lru_cache(maxsize=2)
+def _onnx_session(model_path, modified_ns, model_size):
+    """Reuse a loaded CPU session within each web worker; reload after file changes."""
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.intra_op_num_threads = max(1, int(os.environ.get("HOSTELFIX_INFERENCE_THREADS", "1")))
+    options.inter_op_num_threads = 1
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return ort.InferenceSession(model_path, sess_options=options, providers=["CPUExecutionProvider"])
 
 
 def validate_image(file_storage):
@@ -51,10 +80,16 @@ def _load_config(model_path: Path, config_path: Path | None):
     size = config.get("input_size", [640, 640])
     if not isinstance(classes, list) or not classes or not all(isinstance(x, str) for x in classes):
         raise ValueError("Model config must provide class_names as an ordered string list.")
+    if any(not name.strip() for name in classes) or len({name.strip().lower() for name in classes}) != len(classes):
+        raise ValueError("Model class_names must be non-empty and unique, ignoring case.")
     if not isinstance(size, list) or len(size) != 2 or min(map(int, size)) < 32:
         raise ValueError("Model config input_size must be [width, height].")
     if config.get("output_format", "yolo_v8") not in {"yolo_v8", "xyxy_conf_class"}:
         raise ValueError("Supported output_format values are yolo_v8 and xyxy_conf_class.")
+    if not 0 <= float(config.get("confidence_threshold", 0.25)) <= 1:
+        raise ValueError("confidence_threshold must be between 0 and 1.")
+    if not 0 <= float(config.get("nms_threshold", 0.45)) <= 1:
+        raise ValueError("nms_threshold must be between 0 and 1.")
     return config, int(size[0]), int(size[1])
 
 
@@ -133,13 +168,12 @@ def inspect_image(image_path, upload_folder, model_path=None, config_path=None):
     try:
         config, target_width, target_height = _load_config(model_path, config_path)
         import numpy as np
-        import onnxruntime as ort
-
         with Image.open(image_path) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
         padded, ratio, pad_x, pad_y = _letterbox(image, target_width, target_height)
         tensor = np.asarray(padded, dtype=np.float32).transpose(2, 0, 1)[None, ...] / 255.0
-        session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+        stat = model_path.stat()
+        session = _onnx_session(str(model_path.resolve()), stat.st_mtime_ns, stat.st_size)
         raw = session.run(None, {session.get_inputs()[0].name: tensor})[0]
         detections = _decode(raw, config.get("output_format", "yolo_v8"), config["class_names"],
                              float(config.get("confidence_threshold", 0.25)), ratio, pad_x, pad_y,
@@ -159,6 +193,9 @@ def inspect_image(image_path, upload_folder, model_path=None, config_path=None):
             detections = kept
         except ImportError:
             pass
+        for detection in detections:
+            guidance = REVIEW_GUIDANCE.get(detection.get("class_group"), REVIEW_GUIDANCE["Other"])
+            detection.update(guidance)
         annotated = image.copy()
         draw = ImageDraw.Draw(annotated)
         for detection in detections:
@@ -178,4 +215,3 @@ def inspect_image(image_path, upload_folder, model_path=None, config_path=None):
     except Exception as error:
         base.update(status="error", message=f"Model inference could not be completed ({type(error).__name__}). Check the model and configuration.")
         return base
-

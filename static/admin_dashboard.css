@@ -1,0 +1,230 @@
+.command-center {
+  display: grid;
+  gap: 16px;
+  margin: 18px 0 20px;
+}
+
+.command-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 1px 0;
+}
+
+.command-heading h2 {
+  margin: 6px 0 5px;
+  color: #20334b;
+  font: 700 19px Manrope, "DM Sans", sans-serif;
+  letter-spacing: -.45px;
+}
+
+.command-heading p,
+.command-panel-head p {
+  margin: 0;
+  color: #8793a2;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.data-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid #dfeee8;
+  border-radius: 999px;
+  background: #f4fbf7;
+  color: #41816a;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: .7px;
+}
+
+.data-source-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #45aa84;
+}
+
+.command-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.command-kpis article {
+  min-width: 0;
+  padding: 14px 15px;
+  border: 1px solid #e8ecf2;
+  border-radius: 11px;
+  background: #fff;
+}
+
+.command-kpis article > span,
+.command-kpis article > small {
+  display: block;
+  color: #7c8999;
+  font-size: 9px;
+}
+
+.command-kpis article > strong {
+  display: block;
+  margin: 6px 0 4px;
+  color: #1d3048;
+  font: 700 21px Manrope, "DM Sans", sans-serif;
+  letter-spacing: -.5px;
+}
+
+.command-kpis article > small {
+  color: #a0a9b4;
+  line-height: 1.4;
+}
+
+.command-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(290px, .9fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.command-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e8ecf2;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgba(22, 45, 74, .025);
+}
+
+.command-panel-head {
+  padding: 16px 18px 13px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.command-panel-head h3 {
+  margin: 0 0 5px;
+  color: #29394f;
+  font: 700 12px Manrope, "DM Sans", sans-serif;
+}
+
+.block-workload { padding: 5px 17px 10px; }
+
+.block-workload-row {
+  display: grid;
+  grid-template-columns: minmax(82px, 1fr) minmax(80px, 1.5fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.block-workload-row:last-child { border-bottom: 0; }
+.block-workload-row:hover .block-workload-title strong { color: #3e6cf4; }
+
+.block-workload-title strong,
+.block-workload-title small,
+.block-workload-count { display: block; }
+
+.block-workload-title strong { color: #405067; font-size: 10px; }
+.block-workload-title small { margin-top: 3px; color: #9ba5b2; font-size: 8px; }
+
+.block-workload-track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf1f7;
+}
+
+.block-workload-track i {
+  display: block;
+  min-width: 3px;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6e8cf3, #4e70e8);
+}
+
+.block-workload-count {
+  color: #748196;
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.block-workload-count b { padding: 0 2px; color: #c5cbd4; }
+
+.signal-list { padding: 4px 17px 8px; }
+
+.signal-list > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.signal-list > div:last-child { border-bottom: 0; }
+.signal-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; font-size: 12px; }
+.signal-blue { background: #eef2ff; color: #5c78df; }
+.signal-green { background: #eaf7f1; color: #3c9a77; }
+.signal-amber { background: #fff5e6; color: #bf841e; }
+.signal-list > div > div { min-width: 0; flex: 1; }
+.signal-list strong,
+.signal-list small { display: block; }
+.signal-list strong { color: #46556a; font-size: 9px; }
+.signal-list small { margin-top: 4px; color: #9aa4b1; font-size: 8px; line-height: 1.4; }
+.signal-list > div > b { color: #29394f; font: 700 16px Manrope, sans-serif; }
+
+.technician-panel { margin-top: 0; }
+
+.technician-workload { padding: 2px 18px; }
+
+.technician-workload-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 58px 58px;
+  align-items: center;
+  gap: 10px;
+  min-height: 53px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.technician-workload-row:last-child { border-bottom: 0; }
+.technician-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef2ff; color: #516ed2; font-size: 10px; font-weight: 700; }
+.technician-name { min-width: 0; }
+.technician-name strong,
+.technician-name small,
+.technician-workload-row > span:nth-last-child(-n+2) b,
+.technician-workload-row > span:nth-last-child(-n+2) small { display: block; }
+.technician-name strong { overflow: hidden; color: #435269; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.technician-name small { margin-top: 4px; color: #9aa4b1; font-size: 8px; }
+.technician-workload-row > span:nth-last-child(-n+2) { text-align: right; }
+.technician-workload-row > span:nth-last-child(-n+2) b { color: #2d4059; font-size: 11px; }
+.technician-workload-row > span:nth-last-child(-n+2) small { margin-top: 3px; color: #9aa4b1; font-size: 8px; }
+
+.command-empty { padding: 20px 18px; color: #8793a2; font-size: 10px; line-height: 1.5; }
+
+.filter-bar select[name="block"] { min-width: 105px; }
+
+@media (max-width: 980px) {
+  .command-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 680px) {
+  .command-heading { align-items: flex-start; flex-direction: column; }
+  .command-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .block-workload-row { grid-template-columns: minmax(70px, .8fr) minmax(60px, 1fr); }
+  .block-workload-count { grid-column: 2; margin-top: -6px; }
+}
+
+@media (max-width: 450px) {
+  .command-kpis { gap: 7px; }
+  .command-kpis article { padding: 11px; }
+  .command-kpis article > strong { font-size: 18px; }
+  .command-kpis article > span,
+  .command-kpis article > small { font-size: 8px; }
+  .block-workload { padding-inline: 12px; }
+  .block-workload-row { gap: 8px; }
+  .technician-workload { padding-inline: 12px; }
+}
