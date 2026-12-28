@@ -32,6 +32,39 @@ CREATE TABLE IF NOT EXISTS complaints (
  CONSTRAINT fk_complaint_student FOREIGN KEY(student_id) REFERENCES students(user_id),
  INDEX idx_complaints_status(status), INDEX idx_complaints_location(block_name,category,location_detail,status)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS maintenance_assessments (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, complaint_id BIGINT NOT NULL UNIQUE,
+ urgency_level VARCHAR(16) NOT NULL, legacy_priority VARCHAR(16) NOT NULL,
+ recurrence_count INT NOT NULL DEFAULT 0, affected_students INT NOT NULL DEFAULT 1,
+ reasons_json TEXT NOT NULL, rule_version VARCHAR(40) NOT NULL, created_at DATETIME NOT NULL,
+ CONSTRAINT fk_assessment_complaint FOREIGN KEY(complaint_id) REFERENCES complaints(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ai_inspections (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, complaint_id BIGINT NOT NULL, image_path VARCHAR(255) NOT NULL,
+ annotated_path VARCHAR(255), status VARCHAR(20) NOT NULL, model_name VARCHAR(120), model_version VARCHAR(80),
+ report_json LONGTEXT NOT NULL, created_at DATETIME NOT NULL,
+ CONSTRAINT fk_inspection_complaint FOREIGN KEY(complaint_id) REFERENCES complaints(id) ON DELETE CASCADE,
+ INDEX idx_inspections_complaint(complaint_id,created_at)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS repair_submissions (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, complaint_id BIGINT NOT NULL, technician_id BIGINT NOT NULL,
+ image_path VARCHAR(255) NOT NULL, notes TEXT NOT NULL, created_at DATETIME NOT NULL,
+ CONSTRAINT fk_repair_submission_complaint FOREIGN KEY(complaint_id) REFERENCES complaints(id) ON DELETE CASCADE,
+ CONSTRAINT fk_repair_submission_technician FOREIGN KEY(technician_id) REFERENCES maintenance_staff(user_id),
+ INDEX idx_repair_submissions_complaint(complaint_id,created_at)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS repair_verifications (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, submission_id BIGINT NOT NULL, outcome VARCHAR(40) NOT NULL,
+ report_json LONGTEXT NOT NULL, created_at DATETIME NOT NULL,
+ CONSTRAINT fk_verification_submission FOREIGN KEY(submission_id) REFERENCES repair_submissions(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS repair_decisions (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, submission_id BIGINT NOT NULL, admin_id BIGINT NOT NULL,
+ decision VARCHAR(32) NOT NULL, comment TEXT NOT NULL, created_at DATETIME NOT NULL,
+ CONSTRAINT fk_decision_submission FOREIGN KEY(submission_id) REFERENCES repair_submissions(id) ON DELETE CASCADE,
+ CONSTRAINT fk_decision_admin FOREIGN KEY(admin_id) REFERENCES users(id),
+ INDEX idx_repair_decisions_submission(submission_id,created_at)
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS complaint_assignments (
  id BIGINT PRIMARY KEY AUTO_INCREMENT, complaint_id BIGINT NOT NULL, staff_id BIGINT NOT NULL,
  assigned_by BIGINT NOT NULL, assigned_at DATETIME NOT NULL, ended_at DATETIME,
@@ -63,3 +96,4 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE TABLE IF NOT EXISTS settings (
  setting_key VARCHAR(40) PRIMARY KEY, setting_value VARCHAR(80) NOT NULL
 ) ENGINE=InnoDB;
+

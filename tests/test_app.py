@@ -1,10 +1,15 @@
 from datetime import datetime, timedelta
 from io import BytesIO
+from pathlib import Path
+
+from PIL import Image
 
 import pytest
 
 from app import create_app
 from db import connect
+from hostelfix_ai import _decode, inspect_image, validate_image
+from repair_verification import compare_repair
 
 
 @pytest.fixture
@@ -57,6 +62,13 @@ def make_complaint(client, **overrides):
     return post(client, "/complaints/new", values, follow_redirects=True)
 
 
+def png_bytes(color=(180, 180, 180)):
+    stream = BytesIO()
+    Image.new("RGB", (320, 240), color).save(stream, format="PNG")
+    stream.seek(0)
+    return stream
+
+
 def get_db(app):
     return connect(app.config)
 
@@ -90,7 +102,7 @@ def test_complaint_validation_priority_and_common_area_duplicate(client):
         db.close()
 
 
-def test_assignment_technician_status_and_resolution_feedback(client, app):
+def test_assignment_repair_evidence_warden_approval_and_feedback(client, app):
     login(client, "aarav@student.hostelfix.demo")
     response = make_complaint(client, title="Room furniture repair", category="Furniture", severity="Minor")
     assert b"submitted at low priority" in response.data
@@ -107,8 +119,46 @@ def test_assignment_technician_status_and_resolution_feedback(client, app):
     login(client, "neha@hostelfix.demo")
     started = post(client, f"/complaints/{cid}/status", {"status": "In Progress"}, follow_redirects=True)
     assert b"Complaint marked in progress" in started.data
-    resolved = post(client, f"/complaints/{cid}/status", {"status": "Resolved", "resolution_notes": "Replaced the worn pipe connection."}, follow_redirects=True)
-    assert b"Complaint marked resolved" in resolved.data
+    denied = post(client, f"/complaints/{cid}/status", {"status": "Resolved", "resolution_notes": "Replaced the worn pipe connection."})
+    assert denied.status_code == 403
+    submitted = post(client, f"/complaints/{cid}/repair-submissions", {
+        "notes": "Replaced and checked the worn pipe connection.",
+        "image": (png_bytes((190, 190, 190)), "after.png"),
+    }, content_type="multipart/form-data", follow_redirects=True)
+    assert b"Repair evidence submitted" in submitted.data
+    db = get_db(app)
+    try:
+        submission_id = db.execute("SELECT id FROM repair_submissions WHERE complaint_id=?", (cid,)).fetchone()["id"]
+        verification = db.execute("SELECT outcome FROM repair_verifications WHERE submission_id=?", (submission_id,)).fetchone()
+        assert verification["outcome"] == "VERIFICATION INCONCLUSIVE"
+    finally:
+        db.close()
+    login(client, "warden@hostelfix.demo")
+    rework = post(client, f"/admin/repair-submissions/{submission_id}/decision", {
+        "decision": "rework", "comment": "Please add a closer photo of the repaired joint.",
+    }, follow_redirects=True)
+    assert b"Rework requested; complaint remains open" in rework.data
+    db = get_db(app)
+    try:
+        assert db.execute("SELECT status FROM complaints WHERE id=?", (cid,)).fetchone()["status"] == "In Progress"
+    finally:
+        db.close()
+    login(client, "neha@hostelfix.demo")
+    resubmitted = post(client, f"/complaints/{cid}/repair-submissions", {
+        "notes": "Added a closer photo after rechecking the joint.",
+        "image": (png_bytes((185, 185, 185)), "after-second.png"),
+    }, content_type="multipart/form-data", follow_redirects=True)
+    assert b"Repair evidence submitted" in resubmitted.data
+    db = get_db(app)
+    try:
+        submission_id = db.execute("SELECT id FROM repair_submissions WHERE complaint_id=? ORDER BY id DESC LIMIT 1", (cid,)).fetchone()["id"]
+    finally:
+        db.close()
+    login(client, "warden@hostelfix.demo")
+    approved = post(client, f"/admin/repair-submissions/{submission_id}/decision", {
+        "decision": "approve", "comment": "Reviewed the submitted after-repair photo and technician notes.",
+    }, follow_redirects=True)
+    assert b"Repair approved and complaint closed" in approved.data
     login(client, "aarav@student.hostelfix.demo")
     feedback = post(client, f"/complaints/{cid}/feedback", {"rating": "5", "comment": "Quick repair."}, follow_redirects=True)
     assert b"Thank you for rating" in feedback.data
@@ -196,7 +246,7 @@ def test_complaint_image_upload_is_scoped_to_complaint_owner(client, app):
     values = {
         "category": "Other", "title": "Door closer is loose", "description": "The door swings shut too quickly.",
         "block_name": "A Block", "location_type": "ROOM", "room_number": "204", "severity": "Moderate",
-        "image": (BytesIO(b"not-a-real-image-but-an-allowed-demo-upload"), "issue.png"),
+        "image": (png_bytes(), "issue.png"),
     }
     response = post(client, "/complaints/new", values, content_type="multipart/form-data", follow_redirects=True)
     assert response.status_code == 200
@@ -217,3 +267,130 @@ def test_responsive_breakpoint_is_present():
     assert "@media(max-width:720px)" in css
     assert "@media(max-width:450px)" in css
     assert ".menu-open .sidebar" in css
+
+
+def test_image_validation_rejects_fake_image_and_inspection_does_not_fake_model(tmp_path):
+    class Upload:
+        def __init__(self, content): self.stream = BytesIO(content)
+
+    valid, _ = validate_image(Upload(png_bytes().getvalue()))
+    invalid, _ = validate_image(Upload(b"this is not a PNG"))
+    assert valid is True
+    assert invalid is False
+    path = tmp_path / "photo.png"
+    path.write_bytes(png_bytes().getvalue())
+    report = inspect_image(path, tmp_path, model_path=tmp_path / "missing.onnx")
+    assert report["status"] == "unavailable"
+    assert report["detections"] == []
+    assert "not found" in report["message"]
+
+
+def test_repair_comparison_reports_inconclusive_without_stable_features(tmp_path):
+    before = tmp_path / "before.png"
+    after = tmp_path / "after.png"
+    Image.new("RGB", (240, 240), (120, 120, 120)).save(before)
+    Image.new("RGB", (240, 240), (180, 180, 180)).save(after)
+    report = compare_repair(before, after, "Furniture")
+    assert report["outcome"] == "VERIFICATION INCONCLUSIVE"
+    assert report["aligned"] is False
+    assert report["before_quality"]["mean_gray_0_255"] == 120
+
+
+def test_plumbing_repair_comparison_always_requires_physical_inspection(tmp_path):
+    before = tmp_path / "before.png"
+    after = tmp_path / "after.png"
+    Image.new("RGB", (240, 240), (120, 120, 120)).save(before)
+    Image.new("RGB", (240, 240), (180, 180, 180)).save(after)
+    report = compare_repair(before, after, "Plumbing")
+    assert report["physical_check_required"] is True
+    assert report["outcome"] == "PHYSICAL INSPECTION REQUIRED"
+
+
+def test_yolov8_decoder_returns_only_real_configured_class_boxes():
+    import numpy as np
+    # One YOLO output: center (320,320), 120x100 box, wall-crack score .91.
+    raw = np.array([[[320.0], [320.0], [120.0], [100.0], [0.91], [0.09]]], dtype=np.float32)
+    detections = _decode(raw, "yolo_v8", ["wall crack", "water seepage"], 0.25,
+                         1.0, 0.0, 0.0, 640, 640)
+    assert detections == [{"class_name": "wall crack", "class_group": "Other",
+                           "confidence": 0.91, "box_xyxy": [260, 270, 380, 370]}]
+
+
+def test_infrastructure_map_uses_live_complaint_data(client):
+    login(client, "warden@hostelfix.demo")
+    response = client.get("/admin/infrastructure")
+    assert response.status_code == 200
+    assert b"Infrastructure map" in response.data
+    assert b"Floor numbers are inferred" in response.data
+
+
+def test_student_can_preview_image_and_get_explicit_unavailable_result(client):
+    login(client, "aarav@student.hostelfix.demo")
+    response = post(client, "/complaints/inspect", {
+        "image": (png_bytes(), "preview.png"),
+    }, content_type="multipart/form-data")
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "unavailable"
+    assert body["detections"] == []
+    assert "manual inspection" in body["message"]
+
+
+def test_electrical_issue_is_critical_with_explainable_assessment(client, app):
+    login(client, "aarav@student.hostelfix.demo")
+    response = make_complaint(client, category="Electricity", title="Damaged outlet sparks",
+                              description="The socket cover is cracked and sparks when used.", severity="Minor")
+    assert response.status_code == 200
+    db = get_db(app)
+    try:
+        row = db.execute("""SELECT c.priority,a.urgency_level,a.reasons_json FROM complaints c
+            JOIN maintenance_assessments a ON a.complaint_id=c.id WHERE c.title=?""",
+            ("Damaged outlet sparks",)).fetchone()
+        assert row["urgency_level"] == "CRITICAL"
+        assert row["priority"] == "High"
+        assert "Electrical complaints" in row["reasons_json"]
+    finally:
+        db.close()
+
+
+def test_plumbing_repair_needs_recorded_physical_check_before_approval(client, app):
+    login(client, "aarav@student.hostelfix.demo")
+    make_complaint(client, title="Shared bathroom pipe leak", category="Plumbing", severity="Moderate")
+    db = get_db(app)
+    try:
+        cid = db.execute("SELECT id FROM complaints WHERE title=?", ("Shared bathroom pipe leak",)).fetchone()["id"]
+        technician = db.execute("SELECT id FROM users WHERE email=?", ("neha@hostelfix.demo",)).fetchone()["id"]
+    finally:
+        db.close()
+    login(client, "warden@hostelfix.demo")
+    post(client, f"/admin/complaints/{cid}/assign", {"staff_id": str(technician)})
+    login(client, "neha@hostelfix.demo")
+    post(client, f"/complaints/{cid}/status", {"status": "In Progress"})
+    submitted = post(client, f"/complaints/{cid}/repair-submissions", {
+        "notes": "Replaced the pipe seal and cleaned the surrounding area.",
+        "image": (png_bytes(), "pipe-after.png"),
+    }, content_type="multipart/form-data", follow_redirects=True)
+    assert b"Repair evidence submitted" in submitted.data
+    db = get_db(app)
+    try:
+        submission_id = db.execute("SELECT id FROM repair_submissions WHERE complaint_id=?", (cid,)).fetchone()["id"]
+        outcome = db.execute("SELECT outcome FROM repair_verifications WHERE submission_id=?", (submission_id,)).fetchone()["outcome"]
+        assert outcome == "PHYSICAL INSPECTION REQUIRED"
+    finally:
+        db.close()
+    login(client, "warden@hostelfix.demo")
+    refused = post(client, f"/admin/repair-submissions/{submission_id}/decision", {
+        "decision": "approve", "comment": "The uploaded photos look acceptable to me.",
+    }, follow_redirects=True)
+    assert b"Confirm in the form that a physical inspection was completed" in refused.data
+    db = get_db(app)
+    try:
+        assert db.execute("SELECT status FROM complaints WHERE id=?", (cid,)).fetchone()["status"] == "In Progress"
+    finally:
+        db.close()
+    approved = post(client, f"/admin/repair-submissions/{submission_id}/decision", {
+        "decision": "approve", "physical_check_confirmed": "yes",
+        "comment": "Physically checked the fixture and confirmed there is no active leak.",
+    }, follow_redirects=True)
+    assert b"Repair approved and complaint closed" in approved.data
+

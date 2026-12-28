@@ -21,6 +21,33 @@ CREATE TABLE IF NOT EXISTS complaints (
 );
 CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
 CREATE INDEX IF NOT EXISTS idx_complaints_location ON complaints(block_name,category,location_detail,status);
+CREATE TABLE IF NOT EXISTS maintenance_assessments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL UNIQUE REFERENCES complaints(id) ON DELETE CASCADE,
+ urgency_level TEXT NOT NULL, legacy_priority TEXT NOT NULL, recurrence_count INTEGER NOT NULL DEFAULT 0,
+ affected_students INTEGER NOT NULL DEFAULT 1, reasons_json TEXT NOT NULL, rule_version TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_inspections (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+ image_path TEXT NOT NULL, annotated_path TEXT, status TEXT NOT NULL, model_name TEXT, model_version TEXT,
+ report_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inspections_complaint ON ai_inspections(complaint_id,created_at);
+CREATE TABLE IF NOT EXISTS repair_submissions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+ technician_id INTEGER NOT NULL REFERENCES maintenance_staff(user_id), image_path TEXT NOT NULL,
+ notes TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_repair_submissions_complaint ON repair_submissions(complaint_id,created_at);
+CREATE TABLE IF NOT EXISTS repair_verifications (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, submission_id INTEGER NOT NULL REFERENCES repair_submissions(id) ON DELETE CASCADE,
+ outcome TEXT NOT NULL, report_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS repair_decisions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, submission_id INTEGER NOT NULL REFERENCES repair_submissions(id) ON DELETE CASCADE,
+ admin_id INTEGER NOT NULL REFERENCES users(id), decision TEXT NOT NULL, comment TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_repair_decisions_submission ON repair_decisions(submission_id,created_at);
 CREATE TABLE IF NOT EXISTS complaint_assignments (
  id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
  staff_id INTEGER NOT NULL REFERENCES maintenance_staff(user_id), assigned_by INTEGER NOT NULL REFERENCES users(id),
@@ -44,3 +71,4 @@ CREATE TABLE IF NOT EXISTS feedback (
  comment TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
+

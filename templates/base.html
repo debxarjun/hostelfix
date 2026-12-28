@@ -15,7 +15,7 @@
 {% if current_user %}
 <div class="shell">
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>MAINTENANCE PORTAL</small></span></a>
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>AI MAINTENANCE OPS</small></span></a>
     <div class="nav-label">WORKSPACE</div>
     <nav class="side-nav">
       <a class="nav-link {% if request.endpoint=='dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}"><span class="nav-icon"><i class="fa-solid fa-gauge-high"></i></span>Overview</a>
@@ -26,6 +26,7 @@
       <a class="nav-link {% if request.endpoint=='profile' %}active{% endif %}" href="{{ url_for('profile') }}"><span class="nav-icon"><i class="fa-regular fa-user"></i></span>My profile</a>
       {% if current_user.role == 'admin' %}
       <div class="nav-label nav-label-spaced">ADMINISTRATION</div>
+      <a class="nav-link {% if request.endpoint=='admin_infrastructure' %}active{% endif %}" href="{{ url_for('admin_infrastructure') }}"><span class="nav-icon"><i class="fa-solid fa-map-location-dot"></i></span>Infrastructure map</a>
       <a class="nav-link {% if request.endpoint=='admin_users' %}active{% endif %}" href="{{ url_for('admin_users') }}"><span class="nav-icon"><i class="fa-solid fa-users"></i></span>People</a>
       <a class="nav-link {% if request.endpoint=='admin_settings' %}active{% endif %}" href="{{ url_for('admin_settings') }}"><span class="nav-icon"><i class="fa-solid fa-sliders"></i></span>Escalation rules</a>
       <a class="nav-link" href="{{ url_for('report_csv') }}"><span class="nav-icon"><i class="fa-solid fa-file-arrow-down"></i></span>Export report</a>
@@ -51,13 +52,13 @@
       {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category,message in messages %}<div class="flash flash-{{ category }}"><span>{{ message }}</span><button type="button" onclick="this.parentElement.remove()" aria-label="Dismiss">×</button></div>{% endfor %}</div>{% endif %}{% endwith %}
       {% block content %}{% endblock %}
     </section>
-    <footer class="app-footer">HostelFix <span>·</span> A smarter way to keep your hostel running.</footer>
+    <footer class="app-footer">HostelFix AI <span>·</span> From infrastructure complaints to intelligent hostel management.</footer>
   </main>
 </div>
 {% else %}
 <main class="auth-layout">
   <section class="auth-panel">
-    <a class="brand auth-brand" href="{{ url_for('login') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>MAINTENANCE PORTAL</small></span></a>
+    <a class="brand auth-brand" href="{{ url_for('login') }}"><span class="brand-mark">H</span><span>hostel<span class="brand-light">fix</span><small>AI MAINTENANCE OPS</small></span></a>
     <div class="auth-content">
       {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category,message in messages %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
       {% block auth_content %}{% endblock %}
@@ -80,3 +81,4 @@
 {% block scripts %}{% endblock %}
 </body>
 </html>
+

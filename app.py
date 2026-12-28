@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import csv
+import base64
 import io
+import json
 import os
 import secrets
 import threading
@@ -13,12 +15,15 @@ from functools import wraps
 from pathlib import Path
 
 from flask import (Flask, abort, flash, g, make_response, redirect, render_template,
-                   request, send_from_directory, session, url_for)
+                   request, send_from_directory, session, url_for, jsonify)
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 import db as database
 from services import find_duplicates, priority_for, record_status, refresh_overdue
+from hostelfix_ai import inspect_image, validate_image
+from maintenance_intelligence import assess_complaint, store_assessment
+from repair_verification import compare_repair
 
 
 ROOT = Path(__file__).resolve().parent
@@ -53,7 +58,7 @@ def create_app(test_config=None):
         BOOTSTRAP_ADMIN_EMAIL=os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower(),
         BOOTSTRAP_ADMIN_PASSWORD=os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", ""),
         BOOTSTRAP_ADMIN_NAME=os.environ.get("BOOTSTRAP_ADMIN_NAME", "Hostel Warden").strip(),
-        UPLOAD_FOLDER=os.environ.get("UPLOAD_FOLDER") or str(ROOT / "static" / "uploads"),
+        UPLOAD_FOLDER=os.environ.get("UPLOAD_FOLDER") or str(instance / "uploads"),
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,
     )
     if test_config:
@@ -63,6 +68,8 @@ def create_app(test_config=None):
 
     @app.before_request
     def load_user_and_update_deadlines():
+        if request.path.startswith("/static/uploads/"):
+            abort(404)
         g.user = None
         user_id = session.get("user_id")
         if user_id:
@@ -194,9 +201,15 @@ def create_app(test_config=None):
         max_category = max(category_counts.values(), default=0)
         overdue = get_db().execute("SELECT COUNT(*) AS n FROM complaints WHERE overdue_at IS NOT NULL AND status NOT IN ('Resolved','Cancelled')").fetchone()["n"]
         active_students = get_db().execute("SELECT COUNT(*) AS n FROM users WHERE role='student' AND is_active=1").fetchone()["n"]
+        critical_count = get_db().execute("""SELECT COUNT(*) AS n FROM complaints c JOIN maintenance_assessments a ON a.complaint_id=c.id
+            WHERE a.urgency_level='CRITICAL' AND c.status NOT IN ('Resolved','Cancelled')""").fetchone()["n"]
+        pending_reviews = get_db().execute("""SELECT COUNT(*) AS n FROM repair_submissions r LEFT JOIN repair_decisions d
+            ON d.id=(SELECT MAX(d2.id) FROM repair_decisions d2 WHERE d2.submission_id=r.id)
+            WHERE d.id IS NULL""").fetchone()["n"]
         return render_template("dashboard.html", complaints=complaints, counts=counts, overdue=overdue,
                                active_students=active_students, duplicate_ids=duplicate_ids, filters=filters,
                                category_counts=category_counts, max_category=max_category,
+                               critical_count=critical_count, pending_reviews=pending_reviews,
                                page_title="Warden overview")
 
     @app.route("/complaints/new", methods=["GET", "POST"])
@@ -227,6 +240,9 @@ def create_app(test_config=None):
                 safe_name = secure_filename(upload.filename)
                 extension = safe_name.rsplit(".",1)[-1].lower() if "." in safe_name else ""
                 if extension not in ALLOWED_IMAGE_EXTENSIONS: errors.append("Upload a PNG, JPG, JPEG, or WEBP image.")
+                else:
+                    valid_image, _ = validate_image(upload)
+                    if not valid_image: errors.append("The selected file is not a readable PNG, JPG, or WEBP image.")
             if errors:
                 for error in errors: flash(error, "error")
                 return render_template("complaint_new.html", student_profile=student)
@@ -234,6 +250,8 @@ def create_app(test_config=None):
             if location_type == "ROOM":
                 location_detail = f"Room {room}"
             if upload and upload.filename:
+                valid_image, image_format = validate_image(upload)
+                extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(image_format, extension)
                 saved = f"{uuid.uuid4().hex}.{extension}"
                 upload.save(Path(current_app_upload_folder()) / saved)
                 image_path = f"uploads/{saved}"
@@ -247,6 +265,23 @@ def create_app(test_config=None):
                 (g.user["id"],category,title,description,block,location_type,room if location_type=="ROOM" else None,
                  location_detail,severity,priority,"Submitted",image_path,now,now))
             complaint_id = result.lastrowid
+            complaint_row = get_db().execute("SELECT * FROM complaints WHERE id=?", (complaint_id,)).fetchone()
+            assessment = assess_complaint(get_db(), complaint_row)
+            priority = assessment["legacy_priority"]
+            get_db().execute("UPDATE complaints SET priority=? WHERE id=?", (priority, complaint_id))
+            store_assessment(get_db(), complaint_row, assessment, now)
+            if image_path:
+                inspection = inspect_image(Path(current_app_upload_folder()) / image_path.replace("uploads/", ""), current_app_upload_folder())
+                get_db().execute("""INSERT INTO ai_inspections
+                    (complaint_id,image_path,annotated_path,status,model_name,model_version,report_json,created_at)
+                    VALUES (?,?,?,?,?,?,?,?)""",
+                    (complaint_id, image_path, inspection.get("annotated_path"), inspection["status"],
+                     inspection.get("model_name"), inspection.get("model_version"),
+                     json.dumps(inspection, ensure_ascii=False), now))
+            if assessment["urgency_level"] == "CRITICAL":
+                for admin in get_db().execute("SELECT id FROM users WHERE role='admin' AND is_active=1").fetchall():
+                    get_db().execute("INSERT INTO notifications (user_id,complaint_id,message,created_at) VALUES (?,?,?,?)",
+                                     (admin["id"], complaint_id, f"Critical electrical complaint #{complaint_id} requires immediate review.", now))
             get_db().execute("INSERT INTO complaint_history (complaint_id,changed_by,old_status,new_status,note,created_at) VALUES (?,?,?,?,?,?)",
                              (complaint_id,g.user["id"],None,"Submitted","Complaint submitted",now))
             for admin in get_db().execute("SELECT id FROM users WHERE role='admin' AND is_active=1").fetchall():
@@ -260,6 +295,32 @@ def create_app(test_config=None):
             return redirect(url_for("complaint_detail", complaint_id=complaint_id))
         return render_template("complaint_new.html", student_profile=student)
 
+    @app.post("/complaints/inspect")
+    @role_required("student")
+    def complaint_inspect_preview():
+        upload = request.files.get("image")
+        valid_image, image_format = validate_image(upload) if upload and upload.filename else (False, None)
+        if not valid_image:
+            return jsonify({"status": "error", "message": "Choose a readable PNG, JPG, or WEBP image under 5 MB."}), 400
+        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
+        token = uuid.uuid4().hex
+        saved = f"preview-{token}.{extension}"
+        preview_path = Path(current_app_upload_folder()) / saved
+        annotated_path = None
+        try:
+            upload.save(preview_path)
+            report = inspect_image(preview_path, current_app_upload_folder())
+            if report.get("annotated_path"):
+                annotated_path = Path(current_app_upload_folder()) / report["annotated_path"].replace("uploads/", "")
+                report["annotated_preview"] = "data:image/jpeg;base64," + base64.b64encode(annotated_path.read_bytes()).decode("ascii")
+                annotated_path.unlink(missing_ok=True)
+            report["annotated_path"] = None
+            return jsonify(report)
+        finally:
+            preview_path.unlink(missing_ok=True)
+            if annotated_path:
+                annotated_path.unlink(missing_ok=True)
+
     @app.route("/complaints/<int:complaint_id>")
     @login_required
     def complaint_detail(complaint_id):
@@ -270,8 +331,28 @@ def create_app(test_config=None):
         staff = get_db().execute("SELECT u.id,u.name,m.skill_area FROM maintenance_staff m JOIN users u ON u.id=m.user_id WHERE u.is_active=1 ORDER BY u.name").fetchall() if g.user["role"] == "admin" else []
         assignment = get_db().execute("SELECT a.*,u.name AS staff_name FROM complaint_assignments a JOIN users u ON u.id=a.staff_id WHERE a.complaint_id=? AND a.ended_at IS NULL ORDER BY a.assigned_at DESC LIMIT 1", (complaint_id,)).fetchone()
         duplicates = find_duplicates(get_db(), complaint, complaint_id)
+        assessment = get_db().execute("SELECT * FROM maintenance_assessments WHERE complaint_id=?", (complaint_id,)).fetchone()
+        if assessment:
+            assessment = dict(assessment)
+            assessment["reasons"] = json.loads(assessment.pop("reasons_json"))
+        inspection = get_db().execute("SELECT * FROM ai_inspections WHERE complaint_id=? ORDER BY id DESC LIMIT 1", (complaint_id,)).fetchone()
+        if inspection:
+            inspection = dict(inspection)
+            inspection["report"] = json.loads(inspection.pop("report_json"))
+        repairs = get_db().execute("""SELECT r.*,u.name AS technician_name,v.outcome,v.report_json,
+            d.decision,d.comment AS decision_comment,d.created_at AS decision_at
+            FROM repair_submissions r JOIN users u ON u.id=r.technician_id
+            LEFT JOIN repair_verifications v ON v.id=(SELECT MAX(v2.id) FROM repair_verifications v2 WHERE v2.submission_id=r.id)
+            LEFT JOIN repair_decisions d ON d.id=(SELECT MAX(d2.id) FROM repair_decisions d2 WHERE d2.submission_id=r.id)
+            WHERE r.complaint_id=? ORDER BY r.created_at DESC,r.id DESC""", (complaint_id,)).fetchall()
+        repair_items = []
+        for item in repairs:
+            value = dict(item)
+            value["report"] = json.loads(value.pop("report_json")) if value.get("report_json") else None
+            repair_items.append(value)
         return render_template("complaint_detail.html", complaint=complaint, history=history, feedback=feedback,
-                               staff=staff, assignment=assignment, duplicates=duplicates)
+                               staff=staff, assignment=assignment, duplicates=duplicates,
+                               assessment=assessment, inspection=inspection, repairs=repair_items)
 
     @app.post("/complaints/<int:complaint_id>/cancel")
     @role_required("student")
@@ -351,21 +432,107 @@ def create_app(test_config=None):
         note = request.form.get("resolution_notes", "").strip()
         if g.user["role"] == "technician":
             assignment = get_db().execute("SELECT id FROM complaint_assignments WHERE complaint_id=? AND staff_id=? AND ended_at IS NULL", (complaint_id,g.user["id"])).fetchone()
-            allowed = assignment and ((complaint["status"] == "Assigned" and next_status == "In Progress") or (complaint["status"] == "In Progress" and next_status == "Resolved"))
+            allowed = assignment and complaint["status"] == "Assigned" and next_status == "In Progress"
         else:
-            allowed = g.user["role"] == "admin" and complaint["status"] not in ("Resolved","Cancelled") and next_status in ("Assigned","In Progress","Resolved","Cancelled")
+            allowed = g.user["role"] == "admin" and complaint["status"] not in ("Resolved","Cancelled") and next_status in ("In Progress","Cancelled")
         if not allowed or next_status not in STATUSES:
             abort(403)
-        if next_status == "Resolved" and len(note) < 5:
-            flash("Add a short resolution note before closing this complaint.", "error")
-            return redirect(url_for("complaint_detail", complaint_id=complaint_id))
         record_status(get_db(), complaint, g.user["id"], next_status, note or f"Status changed to {next_status}")
-        if next_status == "Resolved":
-            get_db().execute("UPDATE complaints SET resolution_notes=? WHERE id=?", (note,complaint_id))
+        if next_status in ("Cancelled",):
             get_db().execute("UPDATE complaint_assignments SET ended_at=? WHERE complaint_id=? AND ended_at IS NULL", (now_string(),complaint_id))
         get_db().commit()
         flash(f"Complaint marked {next_status.lower()}.", "success")
         return redirect(url_for("complaint_detail", complaint_id=complaint_id))
+
+    @app.post("/complaints/<int:complaint_id>/repair-submissions")
+    @role_required("technician")
+    def repair_submission(complaint_id):
+        complaint = complaint_with_people(complaint_id)
+        assigned = get_db().execute("SELECT id FROM complaint_assignments WHERE complaint_id=? AND staff_id=? AND ended_at IS NULL",
+                                    (complaint_id, g.user["id"])).fetchone()
+        upload = request.files.get("image")
+        notes = request.form.get("notes", "").strip()
+        if not assigned or complaint["status"] != "In Progress": abort(403)
+        valid, image_format = validate_image(upload) if upload and upload.filename else (False, None)
+        if not valid or len(notes) < 5:
+            flash("Add a readable after-repair PNG, JPG, or WEBP image and at least five characters of work notes.", "error")
+            return redirect(url_for("complaint_detail", complaint_id=complaint_id))
+        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
+        saved = f"repair-{uuid.uuid4().hex}.{extension}"
+        upload.save(Path(current_app_upload_folder()) / saved)
+        image_path = f"uploads/{saved}"
+        now = now_string()
+        result = get_db().execute("INSERT INTO repair_submissions (complaint_id,technician_id,image_path,notes,created_at) VALUES (?,?,?,?,?)",
+                                  (complaint_id, g.user["id"], image_path, notes, now))
+        submission_id = result.lastrowid
+        original = get_db().execute("SELECT image_path FROM complaints WHERE id=?", (complaint_id,)).fetchone()
+        if original["image_path"]:
+            compare = compare_repair(Path(current_app_upload_folder()) / original["image_path"].replace("uploads/", ""),
+                                     Path(current_app_upload_folder()) / saved, complaint["category"])
+        else:
+            compare = {"outcome": "VERIFICATION INCONCLUSIVE", "aligned": False,
+                       "physical_check_required": complaint["category"] in {"Plumbing", "Electricity"},
+                       "reason": "No original complaint photograph is available for comparison; warden review is required."}
+            if compare["physical_check_required"]:
+                compare["outcome"] = "PHYSICAL INSPECTION REQUIRED"
+        get_db().execute("INSERT INTO repair_verifications (submission_id,outcome,report_json,created_at) VALUES (?,?,?,?)",
+                         (submission_id, compare["outcome"], json.dumps(compare, ensure_ascii=False), now))
+        get_db().execute("INSERT INTO complaint_history (complaint_id,changed_by,old_status,new_status,note,created_at) VALUES (?,?,?,?,?,?)",
+                         (complaint_id, g.user["id"], complaint["status"], complaint["status"],
+                          f"Repair evidence submitted; warden review pending. Assessment: {compare['outcome']}.", now))
+        for admin in get_db().execute("SELECT id FROM users WHERE role='admin' AND is_active=1").fetchall():
+            get_db().execute("INSERT INTO notifications (user_id,complaint_id,message,created_at) VALUES (?,?,?,?)",
+                             (admin["id"], complaint_id, f"Repair evidence for complaint #{complaint_id} needs your review.", now))
+        get_db().execute("INSERT INTO notifications (user_id,complaint_id,message,created_at) VALUES (?,?,?,?)",
+                         (complaint["student_id"], complaint_id, f"The technician submitted repair evidence for complaint #{complaint_id}; warden review is pending.", now))
+        get_db().commit()
+        flash("Repair evidence submitted. The complaint stays open until the warden reviews it.", "success")
+        return redirect(url_for("complaint_detail", complaint_id=complaint_id))
+
+    @app.post("/admin/repair-submissions/<int:submission_id>/decision")
+    @role_required("admin")
+    def repair_decision(submission_id):
+        submission = get_db().execute("SELECT r.*,c.status,c.student_id,c.id AS cid FROM repair_submissions r JOIN complaints c ON c.id=r.complaint_id WHERE r.id=?",
+                                      (submission_id,)).fetchone()
+        if not submission: abort(404)
+        complaint = complaint_with_people(submission["cid"])
+        if complaint["status"] in ("Resolved", "Cancelled"): abort(409)
+        latest_submission = get_db().execute("SELECT id FROM repair_submissions WHERE complaint_id=? ORDER BY id DESC LIMIT 1", (submission["cid"],)).fetchone()
+        if not latest_submission or latest_submission["id"] != submission_id: abort(409)
+        decision = request.form.get("decision", "")
+        comment = request.form.get("comment", "").strip()
+        if decision not in {"approve", "rework", "physical_inspection"} or len(comment) < 5:
+            flash("Choose a review action and add a comment of at least five characters.", "error")
+            return redirect(url_for("complaint_detail", complaint_id=submission["cid"]))
+        verification = get_db().execute("SELECT outcome FROM repair_verifications WHERE submission_id=? ORDER BY id DESC LIMIT 1", (submission_id,)).fetchone()
+        prior_decision = get_db().execute("SELECT decision FROM repair_decisions WHERE submission_id=? ORDER BY id DESC LIMIT 1", (submission_id,)).fetchone()
+        if decision == "approve" and prior_decision and prior_decision["decision"] == "rework":
+            flash("Submit new repair evidence after a rework request before approval.", "error")
+            return redirect(url_for("complaint_detail", complaint_id=submission["cid"]))
+        if decision == "approve" and verification and verification["outcome"] == "PHYSICAL INSPECTION REQUIRED" and request.form.get("physical_check_confirmed") != "yes":
+            flash("Confirm in the form that a physical inspection was completed before approving this repair.", "error")
+            return redirect(url_for("complaint_detail", complaint_id=submission["cid"]))
+        now = now_string()
+        get_db().execute("INSERT INTO repair_decisions (submission_id,admin_id,decision,comment,created_at) VALUES (?,?,?,?,?)",
+                         (submission_id, g.user["id"], decision, comment, now))
+        if decision == "approve":
+            record_status(get_db(), complaint, g.user["id"], "Resolved", f"Repair approved by warden: {comment}")
+            get_db().execute("UPDATE complaints SET resolution_notes=? WHERE id=?", (comment, complaint["id"]))
+            get_db().execute("UPDATE complaint_assignments SET ended_at=? WHERE complaint_id=? AND ended_at IS NULL", (now, complaint["id"]))
+        elif decision == "rework":
+            get_db().execute("INSERT INTO complaint_history (complaint_id,changed_by,old_status,new_status,note,created_at) VALUES (?,?,?,?,?,?)",
+                             (complaint["id"], g.user["id"], complaint["status"], complaint["status"], f"Warden requested rework: {comment}", now))
+        else:
+            get_db().execute("INSERT INTO complaint_history (complaint_id,changed_by,old_status,new_status,note,created_at) VALUES (?,?,?,?,?,?)",
+                             (complaint["id"], g.user["id"], complaint["status"], complaint["status"], f"Physical inspection requested: {comment}", now))
+        get_db().execute("INSERT INTO notifications (user_id,complaint_id,message,created_at) VALUES (?,?,?,?)",
+                         (complaint["student_id"], complaint["id"], f"Warden decision for complaint #{complaint['id']}: {decision.replace('_', ' ')}.", now))
+        get_db().execute("INSERT INTO notifications (user_id,complaint_id,message,created_at) VALUES (?,?,?,?)",
+                         (submission["technician_id"], complaint["id"], f"Warden decision for complaint #{complaint['id']}: {decision.replace('_', ' ')}.", now))
+        get_db().commit()
+        flash({"approve": "Repair approved and complaint closed.", "rework": "Rework requested; complaint remains open.",
+               "physical_inspection": "Physical inspection recorded; complaint remains open."}[decision], "success")
+        return redirect(url_for("complaint_detail", complaint_id=complaint["id"]))
 
     @app.route("/admin/users", methods=["GET", "POST"])
     @role_required("admin")
@@ -462,12 +629,67 @@ def create_app(test_config=None):
         response.headers["Content-Disposition"]="attachment; filename=hostelfix-complaints.csv"
         return response
 
+    @app.route("/admin/infrastructure")
+    @role_required("admin")
+    def admin_infrastructure():
+        db = get_db()
+        blocks = [row["block_name"] for row in db.execute("""SELECT DISTINCT block_name FROM students
+            WHERE block_name IS NOT NULL AND trim(block_name)<>'' UNION SELECT DISTINCT block_name FROM complaints
+            ORDER BY block_name""").fetchall()]
+        selected_block = request.args.get("block", "").strip()
+        if selected_block not in blocks:
+            selected_block = blocks[0] if blocks else ""
+        room_records = []
+        if selected_block:
+            room_records = db.execute("""SELECT room_number FROM students WHERE block_name=? AND room_number IS NOT NULL
+                UNION SELECT room_number FROM complaints WHERE block_name=? AND room_number IS NOT NULL""",
+                (selected_block, selected_block)).fetchall()
+        room_names = sorted({str(row["room_number"]).strip() for row in room_records if str(row["room_number"]).strip()})
+        selected_floor = request.args.get("floor", "").strip()
+        floors = sorted({name[0] for name in room_names if len(name) >= 3 and name[0].isdigit()})
+        if selected_floor not in floors:
+            selected_floor = floors[0] if floors else ""
+        all_complaints = db.execute("""SELECT c.*,a.urgency_level FROM complaints c
+            LEFT JOIN maintenance_assessments a ON a.complaint_id=c.id WHERE c.block_name=? AND c.room_number IS NOT NULL
+            ORDER BY c.created_at DESC""", (selected_block,)).fetchall() if selected_block else []
+        room_status = {room: {"room": room, "open": [], "recent": None, "urgency": "LOW"} for room in room_names}
+        for item in all_complaints:
+            room = str(item["room_number"]).strip()
+            if room not in room_status: continue
+            if not room_status[room]["recent"]: room_status[room]["recent"] = item
+            if item["status"] not in ("Resolved", "Cancelled"):
+                room_status[room]["open"].append(item)
+                urgency = item["urgency_level"] or item["priority"].upper()
+                ranks = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+                if ranks.get(urgency, 0) > ranks.get(room_status[room]["urgency"], 0): room_status[room]["urgency"] = urgency
+        rooms = [value for name, value in room_status.items()
+                 if not selected_floor or (len(name) >= 3 and name[0] == selected_floor)]
+        # Recurrence uses a rolling 30-day window and shows observed report counts only.
+        from datetime import timedelta
+        since = (datetime.now() - timedelta(days=30)).isoformat(sep=" ", timespec="seconds")
+        recurring = db.execute("""SELECT block_name,location_detail,category,COUNT(*) AS reports,
+            COUNT(DISTINCT student_id) AS students FROM complaints WHERE created_at>=?
+            GROUP BY block_name,location_detail,category HAVING COUNT(*)>=2
+            ORDER BY reports DESC,block_name,location_detail""", (since,)).fetchall()
+        return render_template("admin_infrastructure.html", blocks=blocks, selected_block=selected_block,
+                               floors=floors, selected_floor=selected_floor, rooms=rooms, recurring=recurring)
+
     @app.route("/uploads/<path:filename>")
     @login_required
     def uploaded_image(filename):
-        complaint = get_db().execute("SELECT * FROM complaints WHERE image_path=?", (f"uploads/{filename}",)).fetchone()
+        stored_path = f"uploads/{filename}"
+        complaint = get_db().execute("SELECT * FROM complaints WHERE image_path=?", (stored_path,)).fetchone()
+        if not complaint:
+            complaint = get_db().execute("""SELECT c.* FROM ai_inspections i JOIN complaints c ON c.id=i.complaint_id
+                WHERE i.image_path=? OR i.annotated_path=? LIMIT 1""", (stored_path, stored_path)).fetchone()
+        if not complaint:
+            complaint = get_db().execute("""SELECT c.* FROM repair_submissions r JOIN complaints c ON c.id=r.complaint_id
+                WHERE r.image_path=? LIMIT 1""", (stored_path,)).fetchone()
         if not complaint or not can_view(complaint): abort(404)
-        return send_from_directory(app.config["UPLOAD_FOLDER"],filename)
+        directory = Path(app.config["UPLOAD_FOLDER"])
+        if not (directory / filename).is_file():
+            directory = ROOT / "static" / "uploads"  # guarded fallback for images uploaded by older releases
+        return send_from_directory(directory,filename)
 
     return app
 
@@ -526,7 +748,7 @@ def complaint_with_people(complaint_id):
 def can_view(complaint):
     if g.user["role"]=="admin": return True
     if g.user["role"]=="student": return complaint["student_id"]==g.user["id"]
-    return bool(get_db().execute("SELECT id FROM complaint_assignments WHERE complaint_id=? AND staff_id=?",(complaint["id"],g.user["id"])).fetchone())
+    return bool(get_db().execute("SELECT id FROM complaint_assignments WHERE complaint_id=? AND staff_id=? AND ended_at IS NULL",(complaint["id"],g.user["id"])).fetchone())
 
 
 from flask import current_app  # used only inside helper call paths
@@ -550,3 +772,4 @@ def escalation_worker(flask_app, interval_seconds=60):
 if __name__ == "__main__":
     threading.Thread(target=escalation_worker, args=(app,), daemon=True, name="hostelfix-escalation").start()
     app.run(debug=os.environ.get("FLASK_DEBUG","0")=="1", port=int(os.environ.get("PORT",5000)), use_reloader=False)
+

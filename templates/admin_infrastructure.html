@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Infrastructure map · HostelFix AI{% endblock %}
+{% block breadcrumb %}<a href="{{ url_for('dashboard') }}">Overview</a> <span>/</span> Infrastructure map{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">HOSTEL INFRASTRUCTURE</div><h1>Infrastructure map</h1><p>Room-level status is derived from reported room numbers and complaint history. Floor numbers are inferred from the first digit of a room number.</p></div></div>
+<section class="section-card infrastructure-card">
+  <div class="section-head"><div><h2>{{ selected_block or 'No blocks found' }}</h2><p>Open complaint status by room. No floor plan has been supplied.</p></div>
+    <form class="infrastructure-filters" method="get"><label>Block<select name="block" onchange="this.form.submit()">{% for block in blocks %}<option value="{{ block }}" {{ 'selected' if block==selected_block else '' }}>{{ block }}</option>{% endfor %}</select></label>
+    <label>Floor<select name="floor" onchange="this.form.submit()"><option value="">All inferred floors</option>{% for floor in floors %}<option value="{{ floor }}" {{ 'selected' if floor==selected_floor else '' }}>Floor {{ floor }}</option>{% endfor %}</select></label></form>
+  </div>
+  <div class="map-legend"><span><i class="room-green"></i>No open report</span><span><i class="room-yellow"></i>Low / medium</span><span><i class="room-orange"></i>High</span><span><i class="room-red"></i>Critical</span></div>
+  {% if rooms %}<div class="room-grid">{% for room in rooms %}<article class="room-tile room-{{ room.urgency|lower }} {% if room.open|length==0 %}room-clear{% endif %}">
+    <strong>Room {{ room.room }}</strong><span>{{ room.open|length }} open report{{ '' if room.open|length==1 else 's' }}</span>
+    {% if room.recent %}<small>{{ room.recent.category }} · {{ room.recent.status }}</small><a href="{{ url_for('complaint_detail',complaint_id=room.recent.id) }}">View latest report →</a>{% else %}<small>No complaint history</small>{% endif %}
+  </article>{% endfor %}</div>{% else %}<div class="empty-state"><span>⌂</span><h3>No room records match this view</h3><p>Add room numbers to student profiles or complaints to populate the map.</p></div>{% endif %}
+</section>
+<section class="section-card recurrence-card"><div class="section-head"><div><h2>Recurring reports · last 30 days</h2><p>These are counts from complaint history, not machine-learning predictions.</p></div></div>
+  {% if recurring %}<div class="table-wrap"><table><thead><tr><th>BLOCK</th><th>LOCATION</th><th>CATEGORY</th><th>REPORTS</th><th>STUDENTS</th></tr></thead><tbody>{% for item in recurring %}<tr><td>{{ item.block_name }}</td><td>{{ item.location_detail }}</td><td>{{ item.category }}</td><td>{{ item.reports }}</td><td>{{ item.students }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty-state"><span>↗</span><h3>No recurring locations found</h3><p>At least two reports in the same location and category are needed for an insight.</p></div>{% endif %}
+</section>
+{% endblock %}
+

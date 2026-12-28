@@ -1,0 +1,10 @@
+{
+  "model_name": "replace-with-audited-model-name",
+  "model_version": "replace-with-version-or-commit",
+  "input_size": [640, 640],
+  "class_names": ["wall crack", "water seepage", "tile crack"],
+  "output_format": "yolo_v8",
+  "confidence_threshold": 0.25,
+  "nms_threshold": 0.45
+}
+

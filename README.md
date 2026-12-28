@@ -1,16 +1,24 @@
 # HostelFix
 
-HostelFix is a responsive hostel maintenance and complaint management system built with Python Flask, HTML/CSS/JavaScript, and MySQL-compatible relational data.
+HostelFix is a responsive hostel maintenance and complaint management system built with Python Flask, HTML/CSS/JavaScript, and MySQL-compatible relational data. The quick demo uses SQLite so it runs on a lab computer without installing a database server; the included MySQL schema and configuration use the same tables and business rules.
 
 ## Features
 
 - Separate student, warden/admin, and maintenance technician workspaces.
-- Student registration, secure password hashing, sign-in, profile editing, complaint history, cancellation before assignment, image attachment, and feedback after resolution.
-- Warden complaint search and filters, student/staff account management, technician assignment/reassignment, priority override, CSV report, dashboard analytics, and configurable response deadlines.
-- Technician assignment queue, accept/start work, resolution notes, and completed-work count.
-- Automatic priority from category and severity, deadline escalation with warden notification, and exact-location/category duplicate suggestions. Duplicate tickets remain separate.
+- Student registration, secure password hashing, sign-in, profile editing, complaint history, cancellation before assignment, validated image attachment, and feedback after warden approval.
+- Student-side computer-vision preview using an operator-configured ONNX detector. Missing weights/configuration produce an explicit unavailable state.
+- Warden complaint search and filters, student/staff account management, technician assignment/reassignment, priority override, CSV report, dashboard analytics, repair review queue, and configurable response deadlines.
+- Technician assignment queue, accept/start work, after-repair photo and work-note submissions. Technicians cannot close tickets.
+- Explainable, versioned priority assessment using reported severity, electrical risk, repeat reports, and distinct reporters in a rolling 30-day window. Existing three-level SLA priorities remain supported.
+- Before/after image alignment and descriptive SSIM, image-difference, brightness, and sharpness measurements. Unreliable comparisons remain inconclusive; plumbing and electrical repairs require physical-inspection acknowledgement.
+- Warden approve, rework, or physical-inspection decisions with an audit trail. Only a warden can close a complaint after repair evidence.
+- Room-level status view based on recorded room numbers and 30-day recurring-location counts. Floor numbers are inferred from the first room-number digit; no actual hostel floor plan is bundled.
 - Notifications for new submissions, assignment, status changes, and escalations.
-- CSRF checks on form posts, role-based access checks, server-side validation, and authenticated complaint-image access.
+- CSRF checks on form posts, role-based access checks, server-side image decoding, and authenticated complaint, inspection, and repair-image access.
+
+### Computer-vision status
+
+No model weights or HostelFix evaluation metrics are included. To enable actual defect predictions, supply a compatible ONNX detector and sidecar JSON; see [models/README.md](models/README.md), [the example model config](models/hostelfix-model.example.json), and the [AI model card and dataset notes](docs/AI_MODEL_CARD.md). The app does not fake detections. SDNET2018 provides cracked/uncracked patches, not object boxes or labels for every hostel defect, so it is not treated as a complete detection model.
 
 ## Run the quick demo (SQLite)
 
@@ -106,7 +114,9 @@ This deployment gives HostelFix an always-running backend and public website URL
 | `APP_ENV` | `development` | Set to `production` to require a secret and mark session cookies secure |
 | `SEED_DEMO_DATA` | `1` | Set to `0` online to disable fictional sample accounts and complaints |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_NAME` | Empty / `Hostel Warden` | Creates the first warden when demo seeding is disabled and no active admin exists |
-| `UPLOAD_FOLDER` | `static/uploads` | Image storage directory; point this at persistent storage when hosted |
+| `UPLOAD_FOLDER` | `instance/uploads` | Private image storage directory; point this at persistent storage when hosted |
+| `HOSTELFIX_MODEL_PATH` | Empty | Optional private path to a compatible ONNX detector; no weights are bundled |
+| `HOSTELFIX_MODEL_CONFIG` | Model path + `.json` | Optional path to the detector sidecar JSON |
 | `PORT` | `5000` | Local web port |
 | `FLASK_DEBUG` | `0` | Set to `1` only during local development |
 
@@ -120,7 +130,7 @@ Run the functional suite with:
 py -m pytest -q
 ```
 
-The suite uses isolated SQLite databases. It covers registration/sign-in, invalid credentials, validation, priority selection, duplicate warnings, assignment, technician status updates, escalation, feedback, authorization, reporting, and the responsive breakpoint rule.
+The suite uses isolated SQLite databases. It covers registration/sign-in, invalid credentials, upload validation, detector decoding and unavailable-model states, priority rules, duplicate warnings, assignment, technician evidence submission, rework, warden approval, physical inspection requirements, feedback, authorization, infrastructure views, escalation, reporting, and responsive breakpoints.
 
 ## Project files
 
@@ -130,6 +140,9 @@ Procfile               Production Gunicorn web process
 escalation_job.py      One-shot SLA check for scheduled hosting jobs
 db.py                  SQLite/PyMySQL adapter, initialization, demo seed data
 services.py             Priority, duplicate, SLA, and status-history rules
+hostelfix_ai.py         Secure image validation and optional ONNX inference
+maintenance_intelligence.py  Explainable urgency and recurrence rules
+repair_verification.py  Conservative before/after alignment and metrics
 schema_mysql.sql        Normalized MySQL schema
 sample_data_mysql.sql   MySQL sample accounts and complaint data
 schema_sqlite.sql       Quick-demo schema
@@ -139,6 +152,9 @@ static/uploads/         Uploaded complaint images (created at runtime)
 instance/               Local SQLite database (created at runtime)
 tests/test_app.py       Functional regression tests
 docs/PROJECT_DOCUMENTATION.md  SRS, 10 lab experiments, diagrams, and test plan
+docs/AI_MODEL_CARD.md          Inference contract, dataset limits, evaluation protocol
+docs/HOSTELFIX_AI_DEMO.md      Architecture, demo script, presentation, judge Q&A
+docs/API.md                    Route roles, preview contract, additive data tables
 requirements.txt        Python dependencies
 ```
 
